@@ -54,7 +54,7 @@
       "text": "Dependencies are locked in strict mode, and a missing lock entry fails the build with Gradle's lock state error (text from Gradle 9.4.1 DependencyLockingGraphVisitor; confirmed at task 1.1)",
       "verify": {
         "kind": "command",
-        "run": "grep -q 'LockMode.STRICT' probe/core/build.gradle.kts && grep -q '^org.jetbrains.kotlin:kotlin-stdlib:2.2.10=' probe/core/gradle.lockfile && (cd probe && t=$(mktemp) && o=$(mktemp) && cp core/gradle.lockfile \"$t\" && grep -v '^org.jetbrains.kotlin:kotlin-stdlib:' \"$t\" > core/gradle.lockfile; ./gradlew --no-daemon :core:compileKotlin --rerun-tasks > \"$o\" 2>&1; rc=$?; cp \"$t\" core/gradle.lockfile; test \"$rc\" -ne 0 && grep -qF \"Resolved 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10' which is not part of the dependency lock state\" \"$o\")",
+        "run": "grep -q 'LockMode.STRICT' probe/core/build.gradle.kts && grep -q '^org.jetbrains.kotlin:kotlin-stdlib:2.2.10=' probe/core/gradle.lockfile && d=$(mktemp -d) && { tar -C probe --exclude=build --exclude=.gradle --exclude=.kotlin -cf \"$d/probe.tar\" . && mkdir \"$d/probe\" && tar -C \"$d/probe\" -xf \"$d/probe.tar\" && chmod -R u+w \"$d/probe\" && grep -v '^org.jetbrains.kotlin:kotlin-stdlib:' probe/core/gradle.lockfile > \"$d/probe/core/gradle.lockfile\" && ! (cd \"$d/probe\" && ./gradlew --no-daemon :core:compileKotlin --rerun-tasks > \"$d/out.txt\" 2>&1) && grep -qF \"Resolved 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10' which is not part of the dependency lock state\" \"$d/out.txt\"; rc=$?; [ \"$rc\" -eq 0 ] || tail -n 40 \"$d/out.txt\" 2>/dev/null; rm -rf \"$d\"; [ \"$rc\" -eq 0 ]; }",
         "expect": {
           "exit": 0
         }

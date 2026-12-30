@@ -35,13 +35,13 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 - [ ] CI job `probe-core` succeeds on the PR head with the wrapper validated by a commit-pinned action.
 
 ### Constraints
-- Generated test signals only; no recordings, images or historical prototype material (`docs/delivery.md:23`; `.dev/project.md:56`).
+- Generated test signals only; no recordings, images or historical prototype material (`docs/delivery.md:23`; `.dev/project.md:57`).
 - No Android dependency in `probe/core`.
 - Toolchain: Gradle 9.4.1, Kotlin 2.2.10, JDK 17, the pairing AGP 9.2 documents and both candidates load ([plan.md](plan.md), section 3).
-- One rendering thread in this change; no lock, disk or UI work and no allocation on the render path (`ARCHITECTURE.md:18`). The cross-thread hand-off belongs to plan change 2.
+- One rendering thread in this change; no lock, disk or UI work and no allocation on the render path (`ARCHITECTURE.md:16`). The cross-thread hand-off belongs to plan change 2.
 - Offline render results are engineering evidence only; they never count for QN-01, QN-02 or an M0 threshold (`docs/spec.md:7-8`, `docs/delivery.md:25-27`).
-- No stack choice (`docs/context.md:15`).
-- Public repository: no personal paths, emails, session IDs or captures (`.dev/project.md:55`).
+- No stack choice (`docs/context.md:14`). Wherever this change records the probe-only test command, it says that the product stack stays undecided.
+- Public repository: no personal paths, emails, session IDs or captures (`.dev/project.md:56`).
 
 ### Open Questions
 - None. The lead settled the earlier questions; see Settled decisions.
@@ -62,7 +62,7 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 - Level analysis: peak dBFS, windowed RMS, Goertzel, digital silence
 - 23 tests listed in tasks.md and the draft contract [criteria.json](criteria.json)
 - CI workflow job `probe-core`
-- Probe-only test command row in `.dev/project.md`
+- The probe-only test command as a row in Build Commands of `.dev/project.md` and as a probe-only gate in `.orpus/protocol/process-contract.md`. In both files, the sentences that say no code or test command exists are corrected without implying a stack choice
 
 ### Out of Scope
 
@@ -82,12 +82,13 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 | `probe/` (new) | Gradle root and `core` module |
 | `.github/workflows/probe-core.yml` (new) | CI job for the core tests |
 | `.gitattributes` | Line endings for the wrapper scripts, `*.jar` binary |
-| `.dev/project.md` | One probe-only row in Build Commands |
+| `.dev/project.md` | One probe-only row in Build Commands; the "no application code" and "no test commands yet" sentences corrected; the product stack stays undecided |
+| `.orpus/protocol/process-contract.md` | Owner-review by its own text. A probe-only gate, `cd probe && ./gradlew :core:test`, and the "no application code yet" sentence corrected; the product stack stays undecided |
 | `.dev/changes/probe-signal-core/plan.md` | M0 plan this change belongs to |
 
 ## Dependencies
 
-- Owner approval of M0 (2026-12-30) and D8 (`docs/context.md:15`)
+- Owner approval of M0 (2026-12-30) and D8 (`docs/context.md:14`)
 - This change is first; it depends on no other M0 change
 - JDK 17 on the builder's machine and on the CI runner
 

@@ -11,7 +11,7 @@ A JVM-only Kotlin module `probe/core` renders the probe's generated test sound b
 | `probe/settings.gradle.kts` | Root `probe`, includes `:core` | 1 |
 | `probe/gradle/libs.versions.toml` | Kotlin 2.2.10, kotlin-test | 1 |
 | `probe/gradle/wrapper/gradle-wrapper.properties`, `gradle-wrapper.jar`, `probe/gradlew`, `probe/gradlew.bat` | Gradle 9.4.1, `distributionSha256Sum` pinned | 1 |
-| `probe/gradle.properties` | `org.gradle.jvmargs`, no machine paths | 1 |
+| `probe/gradle.properties` | `org.gradle.jvmargs=-Xmx1g`, `org.gradle.workers.max=2`, no machine paths | 1 |
 | `probe/core/build.gradle.kts` | `jvmToolchain(17)`, JUnit Platform, `allWarningsAsErrors` (Kotlin compiler only), `-XX:-DoEscapeAnalysis` for tests, `LockMode.STRICT` | 1 |
 | `probe/core/gradle.lockfile` | Locked dependencies | 1 |
 | `probe/core/src/main/kotlin/quietnook/probe/core/ProbeProfile.kt` | Every declared value, `bedEnabled` | 2 |
@@ -25,7 +25,8 @@ A JVM-only Kotlin module `probe/core` renders the probe's generated test sound b
 | File | Modifications | Phase |
 |------|---------------|-------|
 | `.gitattributes` | `/probe/gradlew text eol=lf`, `/probe/gradlew.bat text eol=crlf`, `*.jar binary` | 1 |
-| `.dev/project.md` | Probe-only row in Build Commands | 5 |
+| `.dev/project.md` | Probe-only row in Build Commands; "no code" sentences corrected, stack still undecided | 5 |
+| `.orpus/protocol/process-contract.md` | Probe-only test gate; "no application code yet" sentence corrected, stack still undecided (owner-review by its own text) | 5 |
 
 ## Data Model and Interface Changes
 None outside the module. Public Kotlin API of `quietnook.probe.core`, used by plan change 2:
@@ -99,8 +100,8 @@ JUnit Platform through `kotlin-test`, run by `cd probe && ./gradlew :core:test` 
 ### Phase 5: CI and docs
 **Tasks**:
 - [ ] 5.1 `.github/workflows/probe-core.yml`
-- [ ] 5.2 `.dev/project.md` row, evidence-boundary statements
-- [ ] 5.3 Media and personal-data checks
+- [ ] 5.2 Probe-only command in `.dev/project.md` and the process contract, evidence-boundary statements
+- [ ] 5.3 Media and personal-data checks, link check, spec validation
 
 **Completion Criteria**: job `probe-core` succeeds on the PR head.
 
