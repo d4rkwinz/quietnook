@@ -27,6 +27,7 @@ import quietnook.probe.engine.instrument.EventKind
 import quietnook.probe.engine.instrument.ExitReasons
 import quietnook.probe.engine.instrument.LoggerThread
 import quietnook.probe.engine.instrument.MainEventQueue
+import quietnook.probe.engine.instrument.ServiceState
 import quietnook.probe.engine.instrument.registerNotExported
 import quietnook.probe.engine.render.AudioTrackSink
 import quietnook.probe.engine.render.CoreMixTarget
@@ -136,11 +137,12 @@ class ProbeController private constructor(private val app: Context) {
      * The shell's Activity became visible: counted for Play, and a `MediaController` connects to
      * the session service, as a media app's screen does.
      */
-    fun activityStarted(activity: Context) {
+    fun activityStarted() {
         visibility.activityStarted()
         if (mediaController == null) {
-            val token = SessionToken(activity, ComponentName(activity, ProbeSessionService::class.java))
-            mediaController = MediaController.Builder(activity, token).buildAsync()
+            // The application context: this process-wide object must not hold an Activity.
+            val token = SessionToken(app, ComponentName(app, ProbeSessionService::class.java))
+            mediaController = MediaController.Builder(app, token).buildAsync()
         }
     }
 
@@ -155,18 +157,25 @@ class ProbeController private constructor(private val app: Context) {
     /** Play, on the main thread. Returns true when a loop plays afterwards. */
     fun play(intentId: Long): Boolean {
         val t = now()
-        if (!visibility.anyVisible) {
-            events.offer(EventKind.PLAY_REFUSED_BACKGROUND, t)
-            player.setPlaying(false)
-            logger.flush(0)
+        if (!visibility.anyVisible) return refuseBackground(t)
+        if (session.isStopping) {
+            refused(Op.PLAY, CommandRefusal.NOT_ENDED)
             return false
+        }
+        if (!session.isPlaying) {
+            // The service first, then the loop: if the system refuses the start, nothing plays.
+            // Allowed while an Activity is visible; Media3 then moves the service to the foreground.
+            try {
+                app.startService(Intent(app, ProbeSessionService::class.java))
+            } catch (e: IllegalStateException) {
+                return refuseBackground(t)
+            }
         }
         return when (session.play(intentId)) {
             PlayResult.STARTED -> {
                 events.offer(EventKind.PLAY, t, intentId)
                 state = "playing"
-                // Allowed: an Activity is visible. Media3 then moves the service to the foreground.
-                app.startService(Intent(app, ProbeSessionService::class.java))
+                lastEnd = null
                 player.setPlaying(true)
                 logger.flush(0)
                 true
@@ -177,6 +186,13 @@ class ProbeController private constructor(private val app: Context) {
                 false
             }
         }
+    }
+
+    private fun refuseBackground(t: Long): Boolean {
+        events.offer(EventKind.PLAY_REFUSED_BACKGROUND, t)
+        player.setPlaying(false)
+        logger.flush(0)
+        return false
     }
 
     /** Stop, on the main thread; never waits for the render thread. */
@@ -218,6 +234,9 @@ class ProbeController private constructor(private val app: Context) {
 
     fun serviceDestroyed(svc: Service) {
         if (service !== svc) return
+        // Without the service the loop would play with no foreground service, which Android may
+        // silence or kill without a trace; stop it and record the stop.
+        if (session.isPlaying) stop(0)
         main.removeCallbacks(serviceCheck)
         service = null
         events.offer(EventKind.SERVICE, now(), SERVICE_DESTROYED, 0)
@@ -258,12 +277,8 @@ class ProbeController private constructor(private val app: Context) {
         events.offer(EventKind.SERVICE, now(), if (type > 0) SERVICE_FOREGROUND else SERVICE_BACKGROUND, type)
     }
 
-    /** `getForegroundServiceType` on API 29+, 0 when no service or not in the foreground, -1 below API 29. */
-    fun fgsType(): Long {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1L
-        val svc = service ?: return 0L
-        return runCatching { svc.foregroundServiceType.toLong() }.getOrDefault(-1L)
-    }
+    /** The foreground type on API 29+, 0 when no service or not in the foreground, -1 below API 29. */
+    fun fgsType(): Long = ServiceState.type(app, service)
 
     /** The provider's status row. */
     fun status(): Map<String, Any> = linkedMapOf(

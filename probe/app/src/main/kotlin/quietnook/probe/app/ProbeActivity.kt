@@ -61,7 +61,7 @@ class ProbeActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        controller.activityStarted(this)
+        controller.activityStarted()
         handler.post(refresh)
     }
 

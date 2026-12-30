@@ -1,6 +1,5 @@
 package quietnook.probe.engine.instrument
 
-import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.Service
 import android.content.Context
@@ -10,7 +9,6 @@ import android.media.AudioManager
 import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.BatteryManager
-import android.os.Build
 import android.os.Debug
 
 /**
@@ -30,7 +28,6 @@ class AndroidProbes(
     private val playing: () -> Boolean,
     private val monoStartNs: Long,
 ) : SampleSource {
-    private val activityManager = context.getSystemService(ActivityManager::class.java)
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val audio = context.getSystemService(AudioManager::class.java)
     private val battery = context.getSystemService(BatteryManager::class.java)
@@ -48,8 +45,8 @@ class AndroidProbes(
 
     override fun state(out: LongArray) {
         val svc = service()
-        out[0] = foreground(svc)
-        out[1] = fgsType(svc)
+        out[0] = ServiceState.foreground(context, svc)
+        out[1] = ServiceState.type(context, svc)
         out[2] = runCatching { if (keyguard.isKeyguardLocked) 1L else 0L }.getOrDefault(-1L)
         out[3] = runCatching { audio.getStreamVolume(AudioManager.STREAM_MUSIC).toLong() }.getOrDefault(-1L)
         out[4] = runCatching { track()?.routedDevice?.type?.toLong() ?: -1L }.getOrDefault(-1L)
@@ -71,24 +68,6 @@ class AndroidProbes(
         out[4] = runCatching { Debug.getPss() }.getOrDefault(-1L)
         out[5] = runtimeStat("art.gc.gc-count")
         out[6] = runtimeStat("art.gc.bytes-allocated")
-    }
-
-    /** 1 when the session service runs in the foreground, 0 when not, -1 when unknown. */
-    @Suppress("DEPRECATION") // getRunningServices still returns the caller's own services.
-    private fun foreground(svc: Service?): Long {
-        if (svc == null) return 0L
-        return runCatching {
-            val name = svc.javaClass.name
-            val mine = activityManager.getRunningServices(Int.MAX_VALUE).firstOrNull { it.service.className == name }
-            if (mine?.foreground == true) 1L else 0L
-        }.getOrDefault(-1L)
-    }
-
-    /** The foreground service type on API 29+, 0 when not in the foreground, -1 below API 29. */
-    private fun fgsType(svc: Service?): Long {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1L
-        if (svc == null) return 0L
-        return runCatching { svc.foregroundServiceType.toLong() }.getOrDefault(-1L)
     }
 
     private fun runtimeStat(name: String): Long = runCatching { Debug.getRuntimeStat(name)?.toLong() ?: -1L }.getOrDefault(-1L)

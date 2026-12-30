@@ -18,7 +18,13 @@ import quietnook.probe.engine.ProbeAudioConfig
  */
 class AudioTrackSink(onRoute: (Int) -> Unit, routeHandler: Handler) : AudioSink {
     val track: AudioTrack
-    private val routing = AudioRouting.OnRoutingChangedListener { router -> onRoute(router.routedDevice?.type ?: -1) }
+    @Volatile
+    private var routeReported = false
+
+    private val routing = AudioRouting.OnRoutingChangedListener { router ->
+        routeReported = true
+        onRoute(router.routedDevice?.type ?: -1)
+    }
 
     init {
         val min = AudioTrack.getMinBufferSize(ProbeAudioConfig.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
@@ -44,11 +50,22 @@ class AudioTrackSink(onRoute: (Int) -> Unit, routeHandler: Handler) : AudioSink 
             track.release()
             throw IllegalStateException("the audio track did not initialize")
         }
-        track.addOnRoutingChangedListener(
-            routing,
-            routeHandler,
-        )
-        track.play()
+        try {
+            track.addOnRoutingChangedListener(routing, routeHandler)
+            track.play()
+        } catch (e: RuntimeException) {
+            track.removeOnRoutingChangedListener(routing)
+            track.release()
+            throw e
+        }
+        // The first route is recorded even if no routing change is reported at start: a read on a
+        // track released in between gives -1.
+        routeHandler.postDelayed({
+            if (!routeReported) {
+                routeReported = true
+                onRoute(runCatching { track.routedDevice?.type ?: -1 }.getOrDefault(-1))
+            }
+        }, FIRST_ROUTE_DELAY_MS)
     }
 
     override fun write(buf: FloatArray, off: Int, frames: Int): Int = track.write(buf, off, frames, AudioTrack.WRITE_BLOCKING)
@@ -74,4 +91,8 @@ class AudioTrackSink(onRoute: (Int) -> Unit, routeHandler: Handler) : AudioSink 
 
     override val bufferFrames: Int get() = track.bufferSizeInFrames
     override val sampleRate: Int get() = track.sampleRate
+
+    private companion object {
+        const val FIRST_ROUTE_DELAY_MS = 1_000L
+    }
 }
