@@ -5,11 +5,15 @@
         [--min-window <s>] [--heard-before yes|no] [--heard-after yes|no]
         --crash-before <file> --crash-after <file>
         [--dumpsys-audio-before <file> --dumpsys-audio <file>]
+    python3 -I trial_read.py inspect --export <file> --sample-a <file> --sample-b <file>
+        --crash-before <file> --crash-after <file> --dumpsys-audio-before <file> --dumpsys-audio <file>
 
 `read` prints the 10 result rows of trial.md section 4 and a RUN line, and exits 0 (Pass),
 1 (Fail) or 2 (Can't check yet). It exits 3 with no RUN line on a usage error, including a
 --min-window below 3 600 s when the run is not proven to be on the emulator. `sample` writes
 only its --out file, refuses an --out that already exists, and leaves no file when it fails.
+`inspect` is the tool check of trial.md 3.1b: it lists which files it can read and judges nothing;
+it never prints a result row or a RUN line, and exits 0 (all readable) or 2.
 """
 
 import argparse
@@ -40,8 +44,27 @@ EMULATOR_MODEL = re.compile(r"sdk_gphone(64)?_(arm64|x86_64|x86)")
 MIN_FGS_SDK = 29  # getForegroundServiceType, and so fgs_type, needs Android 10
 PEAK_FLOOR_MDB = -60000  # below -60 dBFS the engine rendered silence; the preset peaks near -37 dBFS (trial.md section 4)
 RENDER_STATS_GAP_S = 10  # render_stats every second of rendered audio; a gap above 10 s is missing
-# A complete `dumpsys audio` prints the hardening section and, after it, the audio routes.
-DUMPSYS_HEADINGS = ("## Hardening enforcement", "Audio routes:")
+# A complete Android 17 `dumpsys audio` prints the hardening log and, near its end, the native state
+# (read in real qn-probe-37 dumps and in AudioService.java of android-17.0.0_r2).
+DUMPSYS_HEADINGS = ("## Hardening enforcement", "# Native state caching")
+# The record kinds of the engine's export schema (ExportSchema.kt).
+EXPORT_KINDS = ("device", "run_start", "prev_exit", "service", "screen", "power", "route", "play", "stop", "command_applied",
+                "command_refused", "play_refused_background", "track", "render_stats", "write_short", "loop_ended",
+                "underrun_sample", "state_sample", "timestamp", "device_sample", "events_dropped")
+PLAYERS_HEADING = "players:"
+ACTIVITY_HEADING = "### Playback activity"
+HARDENING_LOG_EVENTS = 50  # AudioService keeps the last 50 hardening lines; the oldest goes first
+# The three line forms of the hardening log; "would be" marks a step Android only reports.
+HARDENING_FORM = re.compile(
+    r"AudioHardening (?:background playback (would be )?muted|volume control for api \S+ (would be )?ignored"
+    r"|focus request for req \S+ (would be )?ignored) for (\S+) \((\d+)\)")
+PLAYER_LINE = re.compile(r"AudioPlaybackConfiguration piid:(\d+) .*?\bu/pid:(\d+)/(\d+) ")
+NEW_PLAYER = re.compile(r"\bnew player piid:(\d+) uid/pid:(\d+)/(\d+) ")
+MUTE_EVENT = re.compile(r"\bplayer piid:(\d+) event:muted updated source:(.*)$")
+CALL_MUTE = re.compile(r"\bcall: muting piid:(\d+)\b")
+BAN = re.compile(r"(?<!un)banning uid:(\d+)\b")
+MUTED_STATE = re.compile(r"\bmutedState:(.*?)(?:\s+FormatInfo|$)")
+UNMUTE = re.compile(r"\bcall: unmuting piid:\d+")
 
 
 class Reading(object):
@@ -114,16 +137,51 @@ def names_emulator(dev):
     return dev.get("manufacturer") == EMULATOR_MANUFACTURER and isinstance(model, str) and EMULATOR_MODEL.fullmatch(model) is not None
 
 
-def complete_dumpsys(text):
-    """A `dumpsys audio` file that holds both headings of a complete dump and no timeout."""
-    if not text or not text.strip():
-        return False
-    lines = [x.strip() for x in text.splitlines()]
-    return all(h in lines for h in DUMPSYS_HEADINGS) and not any("DUMP TIMEOUT" in x for x in lines)
+class Dump(object):
+    """What the reader takes from one `dumpsys audio` file, or why it cannot read it (`problem`).
 
+    hardening: the lines of the hardening log; players: (piid, uid, pid) listed under players:;
+    activity: the lines of the playback activity log. A form the reader does not know is a problem,
+    never an empty section.
+    """
 
-def hardening_lines(text):
-    return [x.strip() for x in text.splitlines() if "AudioHardening" in x and PKG in x]
+    def __init__(self, text):
+        self.problem = None
+        self.hardening, self.players, self.activity = [], [], []
+        if not text or not text.strip():
+            self.problem = "missing or empty"
+            return
+        lines = [x.rstrip() for x in text.replace("\r", "").splitlines()]
+        if any("DUMP TIMEOUT" in x for x in lines):
+            self.problem = "cut short (DUMP TIMEOUT)"
+            return
+        at = {}
+        for h in DUMPSYS_HEADINGS + (PLAYERS_HEADING, ACTIVITY_HEADING):
+            found = [i for i, x in enumerate(lines) if x.strip() == h]
+            if len(found) != 1:
+                self.problem = "cannot read this form: the heading %r is there %d times, not once" % (h, len(found))
+                return
+            at[h] = found[0]
+        if not at[DUMPSYS_HEADINGS[0]] < at[DUMPSYS_HEADINGS[1]]:
+            self.problem = "cannot read this form: %r is not before %r" % DUMPSYS_HEADINGS
+            return
+
+        def section(i):
+            out = []
+            for x in lines[i + 1:]:
+                if not x.strip() or x.lstrip().startswith("#"):
+                    break
+                out.append(x.strip())
+            return out
+
+        self.hardening = section(at[DUMPSYS_HEADINGS[0]])
+        self.activity = section(at[ACTIVITY_HEADING])
+        for x in section(at[PLAYERS_HEADING]):
+            m = PLAYER_LINE.search(x)
+            if m is None:
+                self.problem = "cannot read this form: a line under players: is %r" % x[:80]
+                return
+            self.players.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), x))
 
 
 # ---------------------------------------------------------------- the window
@@ -223,6 +281,12 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
     elif same_pid and win is not None and win.found and t_b < win.w1:
         b_problem = "sample B was taken before the window ended"
 
+    # Dropped records (a full ring or a stalled logger): a lost screen, power, route or loop_ended
+    # record would hide what the rows look for, so any drop leaves Window at Can't check yet.
+    drops = [int(s[k]) for s in (sa, sb) if s is not None for k in ("events_dropped",) if isinstance(s.get(k), int) and not isinstance(s.get(k), bool)]
+    drops += [(num(r, "render") or 0) + (num(r, "main") or 0) for r in recs if r.get("k") == "events_dropped"]
+    dropped = "%d records dropped" % max(drops) if drops and max(drops) > 0 else None
+
     def window_row():
         if not trusted:
             return CCY, "export not usable"
@@ -233,6 +297,8 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         if win.w1 is None:
             return CCY, "no screen on or replug after W0"
         span = (win.w1 - win.w0) / NS
+        if dropped:
+            return CCY, "W1-W0 %.1f s, %s: a missing record proves nothing" % (span, dropped)
         if not cov:
             return no_cov, "W1-W0 %.1f s, samples do not cover the window" % span
         unlocked = sum(1 for r in win.samples("state_sample") if r.get("locked") != 1)
@@ -300,7 +366,7 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         if not same_pid:
             fails.append("sample B is run %s pid %s, A was run %s pid %s" % (sb["run_id"], sb["pid"], sa["run_id"], sa["pid"]))
         before_n, after_n = line_count(crash_before), line_count(crash_after)
-        if before_n is not None and after_n is not None and after_n > before_n:
+        if before_n is not None and after_n is not None and after_n != before_n:
             fails.append("crash lines %d before, %d after" % (before_n, after_n))
         if trusted and win.found:
             if not cov and same_pid:
@@ -370,7 +436,7 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         between = ub - ua if ua is not None and ub is not None and ua >= 0 and ub >= 0 else None
         value = "%d samples, %d with delta above 0, %d failed reads, largest gap %.1f s, %s between A and B" % (
             len(u), delta, failed, gap / NS, "n/a" if between is None else between)
-        if delta or (gap > 2 * NS and same_pid) or (between is not None and between > 0):
+        if delta or (gap > 2 * NS and same_pid) or (between is not None and between != 0):
             return FAIL, value
         if not cov:
             return no_cov, value + ", samples do not cover the window"
@@ -385,16 +451,87 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
             return CCY, "no device record"
         if sdk < 37:
             return PASS, "n/a (SDK %d)" % sdk
-        if not complete_dumpsys(dumpsys):
-            return CCY, "SDK %d, dumpsys audio file after the run missing, empty or incomplete" % sdk
-        if not complete_dumpsys(dumpsys_before):
-            return CCY, "SDK %d, dumpsys audio file before the install missing, empty or incomplete" % sdk
-        # Only lines that the dump before the install did not hold count: the hardening log keeps
-        # lines of earlier installs, and each line carries its own time to the millisecond.
-        old = set(hardening_lines(dumpsys_before))
-        new = [x for x in hardening_lines(dumpsys) if x not in old]
-        value = "SDK %d, %d dumpsys lines, %d new AudioHardening lines name the package (%d before the install)" % (sdk, line_count(dumpsys), len(new), len(old))
-        return (FAIL if new else PASS), value
+        after, before = Dump(dumpsys), Dump(dumpsys_before)
+        if after.problem:
+            return CCY, "SDK %d, dumpsys audio file after the run: %s" % (sdk, after.problem)
+        if before.problem:
+            return CCY, "SDK %d, dumpsys audio file before the install: %s" % (sdk, before.problem)
+        if dumpsys.replace("\r", "").strip() == dumpsys_before.replace("\r", "").strip():
+            return CCY, "SDK %d, the two dumpsys audio files are identical" % sdk
+        if a is None:
+            return CCY, "SDK %d, sample A missing: the run's process is unknown" % sdk
+        # The run's players: u/pid with sample A's PID under players:, and the "new player" lines
+        # of that PID in the playback activity log (a player released before the dump).
+        pid = int(sa["pid"])
+        mine = [p for p in after.players if p[2] == pid]
+        begun = [m for m in (NEW_PLAYER.search(x) for x in after.activity) if m and int(m.group(3)) == pid]
+        uids = set(p[1] for p in mine) | set(int(m.group(2)) for m in begun)
+        piids = set(p[0] for p in mine) | set(int(m.group(1)) for m in begun)
+        # Hardening log: only lines the dump before the install did not hold count (each carries
+        # its own time to the millisecond). A line is the run's when it names the package or the
+        # run's uid; "would be" lines report a step Android did not take, the others it took.
+        old = set(before.hardening)
+        new = [x for x in after.hardening if x not in old]
+        acted, reported, unread = [], [], []
+        for x in new:
+            m = HARDENING_FORM.search(x)
+            if m is None:
+                if PKG in x or any("(%d)" % u in x for u in uids):
+                    unread.append(x)
+                continue
+            if m.group(4) != PKG and int(m.group(5)) not in uids:
+                continue
+            (reported if (m.group(1) or m.group(2) or m.group(3)) else acted).append(x)
+        # The run's player line under players: shows its mute state now ("mutedState:none" when
+        # it plays unmuted). The playback activity log shows every mute of the run's players,
+        # from any source, with or without a hardening line; "source:none" and "call: unmuting"
+        # are unmutes.
+        muted = []
+        for p in mine:
+            m = MUTED_STATE.search(p[3])
+            state = m.group(1).split() if m else []
+            if not state:
+                unread.append(p[3])
+            elif state != ["none"]:
+                muted.append(p[3])
+        for x in after.activity:
+            m = MUTE_EVENT.search(x)
+            if m and int(m.group(1)) in piids:
+                src = m.group(2).split()
+                if not src:
+                    unread.append(x)
+                elif src != ["none"]:
+                    muted.append(x)
+                continue
+            c, b = CALL_MUTE.search(x), BAN.search(x)
+            if (c and int(c.group(1)) in piids) or (b and int(b.group(1)) in uids):
+                muted.append(x)
+            elif "mut" in x and not UNMUTE.search(x) and any(re.search(r"\bpiid:%d\b" % q, x) for q in piids):
+                unread.append(x)
+        value = "SDK %d, run player piid %s (u/pid %s/%d); hardening log: %d new lines of the run, %d acted, %d would be (%d lines before the install); playback activity: %d mutes of the run's players" % (
+            sdk, ",".join(str(q) for q in sorted(piids)) or "none", ",".join(str(u) for u in sorted(uids)) or "?", pid,
+            len(acted) + len(reported) + len(unread), len(acted), len(reported), len(old), len(muted))
+        # A mute Android took is a Fail, whichever file it came from.
+        if acted or muted:
+            return FAIL, value
+        # Each file must be of its moment: the dump after the run (3.9, before Stop) lists the
+        # run's own player; the dump before the install shows nothing of that PID.
+        if not mine:
+            return CCY, value + "; the dump after the run lists no player of the run's process: wrong file, or taken after Stop"
+        if any(p[2] == pid for p in before.players) or any(m and int(m.group(3)) == pid for m in (NEW_PLAYER.search(x) for x in before.activity)):
+            return CCY, value + "; the dump before the install already shows pid %d: the two files may be swapped" % pid
+        if unread:
+            return CCY, value + "; cannot read %d line(s) of the run, first: %s" % (len(unread), unread[0][:120])
+        # The hardening log holds 50 lines, oldest out first: a full log that shares no line with
+        # the dump before the install may have pushed out lines of the run.
+        if len(after.hardening) >= HARDENING_LOG_EVENTS and not (set(after.hardening) & old):
+            return CCY, value + "; the hardening log is full (%d lines) and shares no line with the dump before the install: lines of the run may have been pushed out" % HARDENING_LOG_EVENTS
+        # The playback activity log holds 100 events, oldest out first: while it still holds the
+        # "new player" line of each listed player, no later event of that player was pushed out.
+        lost = sorted(p[0] for p in mine if p[0] not in set(int(m.group(1)) for m in begun))
+        if lost:
+            return CCY, value + "; the playback activity log no longer holds the start of player %s: events of the run may have been pushed out" % ",".join(str(q) for q in lost)
+        return PASS, value
 
     def system_clock_row():
         if a is None or b is None:
@@ -449,6 +586,59 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
     else:
         run, code = CCY, 2
     return Reading(rows, notes, code, run)
+
+
+# ---------------------------------------------------------------- the tool check
+
+
+def inspect(export_text, sample_a, sample_b, crash_before, crash_after, dumpsys_before, dumpsys):
+    """trial.md 3.1b: list what the reader can and cannot read in one short run's files.
+
+    It judges nothing: it prints no result row and no RUN line, and no window or clock rule runs.
+    Exit 0 when every file is readable, 2 when one is not.
+    """
+    out, bad = ["TOOL CHECK ONLY: this is not the trial and judges nothing"], 0
+
+    def line(name, problem, detail):
+        out.append("%-22s %s" % (name + ":", ("cannot read: " + problem) if problem else ("readable, " + detail)))
+        return 1 if problem else 0
+
+    parsed = parse_export(export_text)
+    if parsed is None:
+        bad += line("export", "missing or not JSON lines", "")
+    else:
+        header, recs = parsed
+        kinds = {}
+        for r in recs:
+            kinds[r.get("k")] = kinds.get(r.get("k"), 0) + 1
+        dev = next((r for r in recs if r.get("k") == "device"), None)
+        known = set(EXPORT_KINDS)
+        other = sorted(str(k) for k in kinds if k not in known)
+        problem = None if dev else "no device record"
+        if problem is None and other:
+            problem = "record kinds the reader does not know: %s" % ", ".join(other)
+        bad += line("export", problem, "run %s, %d records, device %s %s SDK %s" % (
+            header.get("run_id"), len(recs), dev.get("manufacturer") if dev else None, dev.get("model") if dev else None, dev.get("sdk") if dev else None))
+    pid = None
+    for name, s in (("sample A", sample_a), ("sample B", sample_b)):
+        if s is None or not valid_sample(s):
+            bad += line(name, "missing or not a sample file", "")
+        else:
+            pid = pid or int(s["status"]["pid"])
+            bad += line(name, None, "target %s, state %s, pid %s" % (s.get("target"), s["status"]["state"], s["status"]["pid"]))
+    for name, t in (("crash before", crash_before), ("crash after", crash_after)):
+        bad += line(name, "missing" if t is None else None, "%d lines" % (line_count(t) or 0))
+    for name, t in (("dumpsys audio before", dumpsys_before), ("dumpsys audio after", dumpsys)):
+        d = Dump(t)
+        if d.problem:
+            bad += line(name, d.problem, "")
+            continue
+        mine = [p for p in d.players if pid is not None and p[2] == pid]
+        forms = [x for x in d.hardening if HARDENING_FORM.search(x) is None and "AudioHardening" in x]
+        problem = ("%d hardening line(s) in a form the reader does not know, first: %s" % (len(forms), forms[0][:100])) if forms else None
+        bad += line(name, problem, "both headings, %d players (%d of pid %s), hardening log %d lines, playback activity %d lines" % (
+            len(d.players), len(mine), pid, len(d.hardening), len(d.activity)))
+    return out, (2 if bad else 0)
 
 
 # ---------------------------------------------------------------- the sample command
@@ -538,8 +728,11 @@ def main(argv):
     r.add_argument("--crash-after", required=True)
     r.add_argument("--dumpsys-audio-before")
     r.add_argument("--dumpsys-audio")
+    i = sub.add_parser("inspect")
+    for name in ("--export", "--sample-a", "--sample-b", "--crash-before", "--crash-after", "--dumpsys-audio-before", "--dumpsys-audio"):
+        i.add_argument(name, required=True)
     # Subparsers inherit the parent's class only from Python 3.11; make every error exit 3.
-    for p in (s, r):
+    for p in (s, r, i):
         p.error = ap.error
     args = ap.parse_args(argv)
     if args.cmd == "sample":
@@ -549,8 +742,14 @@ def main(argv):
             sys.stderr.write("trial_read: sample failed: %s\n" % e)
             return USAGE
         return 0
+    if args.cmd == "inspect":
+        lines, code = inspect(read_text(args.export), read_json(args.sample_a), read_json(args.sample_b), read_text(args.crash_before),
+                              read_text(args.crash_after), read_text(args.dumpsys_audio_before), read_text(args.dumpsys_audio))
+        for x in lines:
+            sys.stdout.write(x + "\n")
+        return code
     if args.cmd != "read":
-        ap.error("choose sample or read")
+        ap.error("choose sample, read or inspect")
     reading = evaluate(
         export_text=read_text(args.export),
         sample_a=read_json(args.sample_a),

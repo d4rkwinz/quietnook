@@ -81,14 +81,460 @@ def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=No
     return recs
 
 
-def dump(*lines):
-    """A complete `dumpsys audio` file: both headings, the given hardening lines between them."""
-    return "\n".join(["AudioService state", "## Hardening enforcement"] + list(lines) + ["", "## MediaFocusControl", "", "Audio routes:", "  mMainType=0x0", ""])
+RUN_UID = 10231
+
+
+def player(piid, uid=RUN_UID, pid=PID_A, muted="none"):
+    return ("  AudioPlaybackConfiguration piid:%d deviceIds:[2] type:android.media.AudioTrack u/pid:%d/%d state:started attr:AudioAttributes: "
+            "usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null sessionId:9 mutedState:%s  "
+            "FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}" % (piid, uid, pid, muted))
+
+
+def started(piid, uid=RUN_UID, pid=PID_A):
+    return ("12-30 20:23:59:845 new player piid:%d uid/pid:%d/%d package:%s type:android.media.AudioTrack attr:AudioAttributes: "
+            "usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00  tags= bundle=null session:97" % (piid, uid, pid, PKG))
+
+
+def dump(*hardening, players=None, activity=None):
+    """A synthetic Android 17 `dumpsys audio` in the form of the real ones: the players, the playback
+    activity log, the hardening log and both headings. By default the run's player 103 plays
+    unmuted and the activity log holds its start."""
+    players = [player(103)] if players is None else list(players)
+    activity = [started(103), "12-30 20:24:00:077 player piid:103 event:muted updated source:none "] if activity is None else list(activity)
+    return "\n".join(["# Stream activity", "## PlaybackActivityMonitor", "  players:"] + players + ["", "### Playback activity"] + activity
+                     + ["", "## RecordActivityMonitor", "  mHardeningOverride=0", "## Hardening enforcement"] + list(hardening)
+                     + ["", "## MediaFocusControl", "", "# Native state caching", "Supported System Usages", ""])
+
+
+BEFORE = dump(players=[], activity=[])
+# Real `dumpsys audio` files of qn-probe-37 (Android 17, API 37), 2026-12-30, reduced to every heading
+# and, in the players, playback activity and hardening sections, the probe's own lines (pid 3165,
+# uid 10231). No line of another app is kept. d0: before the install; d1: playing, locked; d2: 5 s
+# after Stop; d3: playing with appops PLAY_AUDIO ignore; d4: after am force-stop in the background.
+REAL_DUMPS = {
+    "d0-before-install": """
+# IPC
+
+## Native audioserver lifecycle events
+
+## AudioHandler
+
+# Stream activity
+
+## PlaybackActivityMonitor
+
+  players:
+
+
+### Playback activity
+
+## RecordActivityMonitor
+
+### Recording Activity
+
+## Hardening enforcement
+
+## MediaFocusControl
+
+# Routing
+
+## AudioDeviceBroker
+
+## Audio mode: 
+
+## Routing events
+
+### Phone state changes
+
+### Device connections
+
+### Force Uses
+
+# Volume state
+
+## Volume events
+
+### Volume changes
+
+### Mute commands
+
+## Absolute Vol
+
+## SoundDoseHelper
+
+## Loudness alignment
+
+# Misc state
+
+## Tracked uids
+
+# Audio Policies
+
+## Dynamic policy events
+
+# SoundEffects
+
+# Spatial audio
+
+## Spatial audio events
+
+# Flags
+
+# Native state caching
+""",
+    "d1-playing-locked": """
+# IPC
+
+## Native audioserver lifecycle events
+
+## AudioHandler
+
+# Stream activity
+
+## PlaybackActivityMonitor
+
+  players:
+  AudioPlaybackConfiguration piid:103 deviceIds:[2] type:android.media.AudioTrack u/pid:10231/3165 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null sessionId:97 mutedState:none  FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+
+
+### Playback activity
+12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
+12-30 20:23:59:853 port updated portId:[15] mapped to player piid:103
+12-30 20:23:59:853 player piid:103 event:started
+12-30 20:24:00:077 player piid:103 format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+12-30 20:24:00:077 player piid:103 event:muted updated source:none 
+12-30 20:24:00:297 player piid:103 event:device updated deviceIds:[2]
+
+## RecordActivityMonitor
+
+### Recording Activity
+
+## Hardening enforcement
+
+## MediaFocusControl
+
+# Routing
+
+## AudioDeviceBroker
+
+## Audio mode: 
+
+## Routing events
+
+### Phone state changes
+
+### Device connections
+
+### Force Uses
+
+# Volume state
+
+## Volume events
+
+### Volume changes
+
+### Mute commands
+
+## Absolute Vol
+
+## SoundDoseHelper
+
+## Loudness alignment
+
+# Misc state
+
+## Tracked uids
+
+# Audio Policies
+
+## Dynamic policy events
+
+# SoundEffects
+
+# Spatial audio
+
+## Spatial audio events
+
+# Flags
+
+# Native state caching
+""",
+    "d2-after-stop": """
+# IPC
+
+## Native audioserver lifecycle events
+
+## AudioHandler
+
+# Stream activity
+
+## PlaybackActivityMonitor
+
+  players:
+
+
+### Playback activity
+12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
+12-30 20:23:59:853 port updated portId:[15] mapped to player piid:103
+12-30 20:23:59:853 player piid:103 event:started
+12-30 20:24:00:077 player piid:103 format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+12-30 20:24:00:077 player piid:103 event:muted updated source:none 
+12-30 20:24:00:297 player piid:103 event:device updated deviceIds:[2]
+12-30 20:25:28:158 player piid:103 event:paused
+12-30 20:25:28:169 player piid:103 event:stopped
+12-30 20:25:28:170 player piid:103 event:stopped
+12-30 20:25:28:170 releasing player piid:103, uid:10231
+
+## RecordActivityMonitor
+
+### Recording Activity
+
+## Hardening enforcement
+
+## MediaFocusControl
+
+# Routing
+
+## AudioDeviceBroker
+
+## Audio mode: 
+
+## Routing events
+
+### Phone state changes
+
+### Device connections
+
+### Force Uses
+
+# Volume state
+
+## Volume events
+
+### Volume changes
+
+### Mute commands
+
+## Absolute Vol
+
+## SoundDoseHelper
+
+## Loudness alignment
+
+# Misc state
+
+## Tracked uids
+
+# Audio Policies
+
+## Dynamic policy events
+
+# SoundEffects
+
+# Spatial audio
+
+## Spatial audio events
+
+# Flags
+
+# Native state caching
+""",
+    "d3-appops-muted": """
+# IPC
+
+## Native audioserver lifecycle events
+
+## AudioHandler
+
+# Stream activity
+
+## PlaybackActivityMonitor
+
+  players:
+  AudioPlaybackConfiguration piid:127 deviceIds:[2] type:android.media.AudioTrack u/pid:10231/3165 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null sessionId:121 mutedState:opPlayAudio  FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+
+
+### Playback activity
+12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
+12-30 20:23:59:853 port updated portId:[15] mapped to player piid:103
+12-30 20:23:59:853 player piid:103 event:started
+12-30 20:24:00:077 player piid:103 format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+12-30 20:24:00:077 player piid:103 event:muted updated source:none 
+12-30 20:24:00:297 player piid:103 event:device updated deviceIds:[2]
+12-30 20:25:28:158 player piid:103 event:paused
+12-30 20:25:28:169 player piid:103 event:stopped
+12-30 20:25:28:170 player piid:103 event:stopped
+12-30 20:25:28:170 releasing player piid:103, uid:10231
+12-30 20:25:35:330 new player piid:127 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:121
+12-30 20:25:35:338 port updated portId:[17] mapped to player piid:127
+12-30 20:25:35:338 player piid:127 event:started
+12-30 20:25:35:338 player piid:127 format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+12-30 20:25:35:338 player piid:127 event:muted updated source:none 
+12-30 20:25:35:349 player piid:127 event:device updated deviceIds:[2]
+12-30 20:25:45:693 player piid:127 event:muted updated source:opPlayAudio 
+
+## RecordActivityMonitor
+
+### Recording Activity
+
+## Hardening enforcement
+
+## MediaFocusControl
+
+# Routing
+
+## AudioDeviceBroker
+
+## Audio mode: 
+
+## Routing events
+
+### Phone state changes
+
+### Device connections
+
+### Force Uses
+
+# Volume state
+
+## Volume events
+
+### Volume changes
+
+### Mute commands
+
+## Absolute Vol
+
+## SoundDoseHelper
+
+## Loudness alignment
+
+# Misc state
+
+## Tracked uids
+
+# Audio Policies
+
+## Dynamic policy events
+
+# SoundEffects
+
+# Spatial audio
+
+## Spatial audio events
+
+# Flags
+
+# Native state caching
+""",
+    "d4-after-force-stop": """
+# IPC
+
+## Native audioserver lifecycle events
+
+## AudioHandler
+
+# Stream activity
+
+## PlaybackActivityMonitor
+
+  players:
+
+
+### Playback activity
+12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
+12-30 20:23:59:853 port updated portId:[15] mapped to player piid:103
+12-30 20:23:59:853 player piid:103 event:started
+12-30 20:24:00:077 player piid:103 format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+12-30 20:24:00:077 player piid:103 event:muted updated source:none 
+12-30 20:24:00:297 player piid:103 event:device updated deviceIds:[2]
+12-30 20:25:28:158 player piid:103 event:paused
+12-30 20:25:28:169 player piid:103 event:stopped
+12-30 20:25:28:170 player piid:103 event:stopped
+12-30 20:25:28:170 releasing player piid:103, uid:10231
+12-30 20:25:35:330 new player piid:127 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:121
+12-30 20:25:35:338 port updated portId:[17] mapped to player piid:127
+12-30 20:25:35:338 player piid:127 event:started
+12-30 20:25:35:338 player piid:127 format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
+12-30 20:25:35:338 player piid:127 event:muted updated source:none 
+12-30 20:25:35:349 player piid:127 event:device updated deviceIds:[2]
+12-30 20:25:45:693 player piid:127 event:muted updated source:opPlayAudio 
+12-30 20:26:14:044 player piid:127 event:muted updated source:opPlayAudio opControlAudio 
+12-30 20:26:14:074 releasing player piid:127, uid:0
+
+## RecordActivityMonitor
+
+### Recording Activity
+
+## Hardening enforcement
+12-30 20:26:14:037 AudioHardening background playback muted for quietnook.internal.probe.nativeshell (10231), level: partial, reason: 6, usage: USAGE_MEDIA
+
+## MediaFocusControl
+
+# Routing
+
+## AudioDeviceBroker
+
+## Audio mode: 
+
+## Routing events
+
+### Phone state changes
+
+### Device connections
+
+### Force Uses
+
+# Volume state
+
+## Volume events
+
+### Volume changes
+
+### Mute commands
+
+## Absolute Vol
+
+## SoundDoseHelper
+
+## Loudness alignment
+
+# Misc state
+
+## Tracked uids
+
+# Audio Policies
+
+## Dynamic policy events
+
+# SoundEffects
+
+# Spatial audio
+
+## Spatial audio events
+
+# Flags
+
+# Native state caching
+""",
+}
+REAL_PID = 3165  # the probe's process in the real qn-probe-37 dumps (uid 10231)
+
+
+def real(name):
+    """A real qn-probe-37 dump, reduced to the headings and the probe's own lines."""
+    return REAL_DUMPS[name]
 
 
 OLD_LINE = "12-30 18:45:25:081 AudioHardening background playback muted for " + PKG + " (10231), level: partial, reason: 6, usage: USAGE_MEDIA"
 NEW_LINE = "12-30 19:45:25:081 AudioHardening background playback muted for " + PKG + " (10233), level: partial, reason: 6, usage: USAGE_MEDIA"
 OTHER_LINE = "12-30 18:48:52:991 AudioHardening volume control for api 100 would be ignored for com.android.server.media (2000), level: partial usage: 0 exemption: 2"
+# Source-only: no real "would be" line of the probe was captured. These are built from the forms in
+# AudioService.java and HardeningEnforcer.java of android-17.0.0_r2.
+WOULD_MUTE = "12-30 19:46:00:001 AudioHardening background playback would be muted for " + PKG + " (10231), level: partial, reason: 6, usage: USAGE_MEDIA"
+WOULD_FOCUS = "12-30 19:46:00:002 AudioHardening focus request for req 1 would be ignored for " + PKG + " (10231), android.media.AudioManager@1, level: partial usage: 1 exemption: 0"
+VOLUME_IGNORED = "12-30 19:46:00:003 AudioHardening volume control for api 3 ignored for " + PKG + " (10231), level: partial usage: 0 exemption: 0"
+UID_ONLY = "12-30 19:46:00:004 AudioHardening background playback muted for null (10231), level: partial, reason: 6, usage: USAGE_MEDIA"
 
 
 def text(recs):
@@ -148,7 +594,7 @@ def inputs(**over):
         crash_before="",
         crash_after="",
         dumpsys=dump(OTHER_LINE),
-        dumpsys_before=dump(),
+        dumpsys_before=BEFORE,
         min_window=3600,
     )
     base.update(over)
@@ -252,11 +698,11 @@ class Cases(unittest.TestCase):
     # Hardening reads only complete dumps, and only lines the dump before the install did not hold
 
     def test_hardening_line_from_before_the_install_is_not_counted(self):
-        r = self.check(dumpsys_before=dump(OLD_LINE), dumpsys=dump(OLD_LINE, OTHER_LINE))
+        r = self.check(dumpsys_before=dump(OLD_LINE, players=[], activity=[]), dumpsys=dump(OLD_LINE, OTHER_LINE))
         self.expect(r, P)
 
     def test_hardening_new_line_beside_an_old_one_fails(self):
-        r = self.check(dumpsys_before=dump(OLD_LINE), dumpsys=dump(OLD_LINE, NEW_LINE))
+        r = self.check(dumpsys_before=dump(OLD_LINE, players=[], activity=[]), dumpsys=dump(OLD_LINE, NEW_LINE))
         self.expect(r, F, Hardening=F)
 
     def test_hardening_dump_with_an_error_text_cannot_pass(self):
@@ -267,9 +713,159 @@ class Cases(unittest.TestCase):
         r = self.check(dumpsys=dump(OTHER_LINE) + "*** SERVICE 'audio' DUMP TIMEOUT (10000ms) EXPIRED ***\n")
         self.expect(r, C, Hardening=C)
 
-    def test_hardening_cut_before_audio_routes_cannot_pass(self):
-        r = self.check(dumpsys="AudioService state\n## Hardening enforcement\n")
+    def test_hardening_cut_before_the_native_state_cannot_pass(self):
+        r = self.check(dumpsys=dump(OTHER_LINE).split("# Native state caching")[0])
         self.expect(r, C, Hardening=C)
+
+    def test_android_16_form_with_audio_routes_cannot_pass(self):
+        # The pair of headings of the head reviewed at 6d31972: no Android 17 dump prints both.
+        r = self.check(dumpsys=dump(OTHER_LINE).replace("# Native state caching", "Audio routes:"))
+        self.expect(r, C, Hardening=C)
+        self.assertIn("cannot read this form", [v for n, _, v in r.rows if n == "Hardening"][0])
+
+    # Real dumps of qn-probe-37 (REAL_DUMPS, reduced to the probe's own lines): the run's process is pid 3165
+
+    def real_check(self, before, after):
+        return self.check(sample_a=sample(T_A, pid=REAL_PID), sample_b=sample(T_B, pid=REAL_PID), dumpsys_before=before, dumpsys=after)
+
+    def test_real_dumps_both_headings_and_the_run_player(self):
+        for name in ("d0-before-install", "d1-playing-locked", "d2-after-stop", "d3-appops-muted", "d4-after-force-stop"):
+            d = tr.Dump(real(name))
+            self.assertIsNone(d.problem, name)
+        self.assertEqual([p[:3] for p in tr.Dump(real("d1-playing-locked")).players], [(103, 10231, REAL_PID)])
+        self.assertEqual(tr.Dump(real("d0-before-install")).players, [])
+
+    def test_real_normal_play_passes(self):
+        self.expect(self.real_check(real("d0-before-install"), real("d1-playing-locked")), P)
+
+    def test_real_live_mute_without_a_hardening_line_fails(self):
+        # appops PLAY_AUDIO ignore while the probe played: no AudioHardening line, but the
+        # player reads mutedState:opPlayAudio and the activity log has the mute event.
+        r = self.real_check(real("d0-before-install"), real("d3-appops-muted"))
+        self.expect(r, F, Hardening=F)
+        self.assertEqual(tr.Dump(real("d3-appops-muted")).hardening, [])
+
+    def test_real_live_mute_from_the_activity_log_alone_fails(self):
+        d3 = real("d3-appops-muted").replace("mutedState:opPlayAudio", "mutedState:none")
+        self.expect(self.real_check(real("d0-before-install"), d3), F, Hardening=F)
+
+    def test_real_live_mute_from_the_player_line_alone_fails(self):
+        d3 = real("d3-appops-muted").replace("event:muted updated source:opPlayAudio", "event:muted updated source:none")
+        self.expect(self.real_check(real("d0-before-install"), d3), F, Hardening=F)
+
+    def test_real_hardening_line_at_force_stop_fails(self):
+        r = self.real_check(real("d0-before-install"), real("d4-after-force-stop"))
+        self.expect(r, F, Hardening=F)
+
+    def test_real_hardening_line_alone_fails(self):
+        # Only the hardening line of d4: the player is gone and the activity log is quiet.
+        line = tr.Dump(real("d4-after-force-stop")).hardening[0]
+        self.expect(self.real_check(real("d0-before-install"), real("d1-playing-locked").replace("## Hardening enforcement\n", "## Hardening enforcement\n" + line + "\n")), F, Hardening=F)
+
+    def test_real_dump_after_stop_cannot_pass(self):
+        r = self.real_check(real("d0-before-install"), real("d2-after-stop"))
+        self.expect(r, C, Hardening=C)
+
+    # The two dumps mixed up (the review of 6d31972, B2): never Pass
+
+    def test_mixup_dump_after_given_twice(self):
+        self.expect(self.real_check(real("d1-playing-locked"), real("d1-playing-locked")), C, Hardening=C)
+
+    def test_mixup_dump_after_with_a_mute_given_twice(self):
+        self.expect(self.real_check(real("d4-after-force-stop"), real("d4-after-force-stop")), C, Hardening=C)
+
+    def test_mixup_dumps_swapped(self):
+        self.expect(self.real_check(real("d1-playing-locked"), real("d0-before-install")), C, Hardening=C)
+
+    def test_mixup_dumps_swapped_with_a_mute(self):
+        self.expect(self.real_check(real("d4-after-force-stop"), real("d0-before-install")), C, Hardening=C)
+
+    def test_mixup_dump_before_given_twice(self):
+        self.expect(self.real_check(real("d0-before-install"), real("d0-before-install")), C, Hardening=C)
+
+    def test_mixup_dump_before_shows_the_run(self):
+        # Two different dumps, both taken while the run played: the first is not from before the install.
+        later = real("d1-playing-locked").replace("event:device updated deviceIds:[2]", "event:device updated deviceIds:[2]\n12-30 20:25:20:000 player piid:103 event:device updated deviceIds:[2]")
+        self.assertNotEqual(later, real("d1-playing-locked"))
+        r = self.real_check(real("d1-playing-locked"), later)
+        self.expect(r, C, Hardening=C)
+        self.assertIn("may be swapped", [v for n, _, v in r.rows if n == "Hardening"][0])
+
+    # Hardening line forms (the review of 6d31972, N4, and the tester's point 6)
+
+    def test_would_be_muted_is_reported_not_failed(self):
+        r = self.check(dumpsys=dump(WOULD_MUTE, WOULD_FOCUS))
+        self.expect(r, P)
+        self.assertIn("2 would be", [v for n, _, v in r.rows if n == "Hardening"][0])
+
+    def test_volume_ignored_for_the_package_fails(self):
+        self.expect(self.check(dumpsys=dump(VOLUME_IGNORED)), F, Hardening=F)
+
+    def test_muted_line_with_only_the_run_uid_fails(self):
+        self.expect(self.check(dumpsys=dump(UID_ONLY)), F, Hardening=F)
+
+    def test_muted_line_of_another_uid_and_app_is_not_the_run(self):
+        self.expect(self.check(dumpsys=dump(UID_ONLY.replace("(10231)", "(10077)"))), P)
+
+    # Forms the reader does not know: Can't check yet, never Pass and never Fail
+
+    def test_unknown_hardening_line_of_the_package_cannot_pass(self):
+        r = self.check(dumpsys=dump("12-30 19:46:00:009 AudioHardening playback silenced for " + PKG + " (10231)"))
+        self.expect(r, C, Hardening=C)
+
+    def test_unknown_hardening_line_with_the_run_uid_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump("12-30 19:46:00:009 Hardening: uid 10231 restricted (10231)")), C, Hardening=C)
+
+    def test_unknown_players_line_cannot_pass(self):
+        r = self.check(dumpsys=dump(players=["  Player 103 uid 10231 pid %d started" % PID_A]))
+        self.expect(r, C, Hardening=C)
+        self.assertIn("cannot read this form", [v for n, _, v in r.rows if n == "Hardening"][0])
+
+    def test_players_line_without_a_mute_state_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump(players=[player(103).split(" mutedState:")[0]])), C, Hardening=C)
+
+    def test_unknown_mute_event_of_the_run_player_cannot_pass(self):
+        r = self.check(dumpsys=dump(activity=[started(103), "12-30 20:24:01:000 player piid:103 event:mute state changed"]))
+        self.expect(r, C, Hardening=C)
+
+    def test_heading_twice_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump() + "## Hardening enforcement\n"), C, Hardening=C)
+
+    # Mutes of the run's player in the playback activity log, from any source
+
+    def test_call_mute_of_the_run_player_fails(self):
+        self.expect(self.check(dumpsys=dump(activity=[started(103), "12-30 20:30:00:000 call: muting piid:103 uid:10231"])), F, Hardening=F)
+
+    def test_call_unmute_alone_passes(self):
+        self.expect(self.check(dumpsys=dump(activity=[started(103), "12-30 20:30:00:000 call: unmuting piid:103 uid:10231"])), P)
+
+    def test_banned_run_uid_fails(self):
+        self.expect(self.check(dumpsys=dump(activity=[started(103), "12-30 20:30:00:000 banning uid:10231"])), F, Hardening=F)
+
+    def test_mute_of_another_player_is_not_the_run(self):
+        act = [started(103), started(1030, uid=10077, pid=777), "12-30 20:30:00:000 player piid:1030 event:muted updated source:streamVolume "]
+        self.expect(self.check(dumpsys=dump(activity=act)), P)
+
+    def test_activity_log_without_the_start_of_the_run_player_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump(activity=["12-30 20:24:00:077 player piid:103 event:muted updated source:none "])), C, Hardening=C)
+
+    def test_activity_log_full_but_holding_the_start_passes(self):
+        act = [started(103)] + ["12-30 20:30:%02d:000 player piid:1030 event:started" % (i % 60) for i in range(99)]
+        self.expect(self.check(dumpsys=dump(activity=act)), P)
+
+    # The hardening log holds 50 lines, oldest out first (the review of 6d31972, N3)
+
+    def test_full_hardening_log_sharing_nothing_with_the_dump_before_cannot_pass(self):
+        lines = [OTHER_LINE.replace("18:48:52:991", "19:%02d:00:000" % i) for i in range(50)]
+        self.expect(self.check(dumpsys=dump(*lines)), C, Hardening=C)
+
+    def test_full_hardening_log_holding_a_line_of_the_dump_before_passes(self):
+        lines = [OTHER_LINE.replace("18:48:52:991", "19:%02d:00:000" % i) for i in range(50)]
+        self.expect(self.check(dumpsys_before=dump(lines[0], players=[], activity=[]), dumpsys=dump(*lines)), P)
+
+    def test_hardening_log_of_49_lines_passes(self):
+        lines = [OTHER_LINE.replace("18:48:52:991", "19:%02d:00:000" % i) for i in range(49)]
+        self.expect(self.check(dumpsys=dump(*lines)), P)
 
     def test_hardening_without_the_dump_before_the_install_cannot_pass(self):
         r = self.check(dumpsys_before=None)
@@ -386,6 +982,21 @@ class Cases(unittest.TestCase):
         r = self.check(crash_before="", crash_after="12-30 10:00:00 E AndroidRuntime: FATAL EXCEPTION in " + PKG + "\n")
         self.expect(r, F, Survival=F)
 
+    def test_fewer_crash_lines_after_than_before(self):
+        r = self.check(crash_before="12-30 10:00:00 E AndroidRuntime: FATAL EXCEPTION in " + PKG + "\n", crash_after="")
+        self.expect(r, F, Survival=F)
+        self.assertIn("crash lines 1 before, 0 after", [v for n, _, v in r.rows if n == "Survival"][0])
+
+    # Dropped records (the review of 6d31972, N2)
+
+    def test_dropped_records_in_sample_b(self):
+        b = sample(T_B)
+        b["status"]["events_dropped"] = 47
+        self.expect(self.check(sample_b=b), C, Window=C)
+
+    def test_dropped_records_in_the_export(self):
+        self.expect(self.check(export_text=text(add(GOOD, {"k": "events_dropped", "t": 900 * S, "render": 0, "main": 3}))), C, Window=C)
+
     # Survival details
 
     def test_service_left_foreground_in_window(self):
@@ -404,6 +1015,11 @@ class Cases(unittest.TestCase):
         b["status"]["underruns"] = 40
         r = self.check(sample_b=b)
         self.expect(r, F, Underruns=F)
+
+    def test_falling_status_underrun_count_fails(self):
+        a = sample(T_A)
+        a["status"]["underruns"] = 40
+        self.expect(self.check(sample_a=a), F, Underruns=F)
 
     def test_status_underruns_unavailable_cannot_pass(self):
         b = sample(T_B)
@@ -434,6 +1050,18 @@ class Cases(unittest.TestCase):
     def test_coverage_n_minus_one_fails(self):
         r = self.check(export_text=text(thin(GOOD, 3690 - 3653)))
         self.expect(r, F, Window=F, Route=F, Volume=F, Survival=F, Underruns=F)
+
+    # The edge rule: 30 s missing at either end leaves 3 660 samples, above N, and still fails.
+
+    def test_first_30_s_of_the_window_missing_fails(self):
+        r = self.check(export_text=text(drop(GOOD, {"state_sample", "underrun_sample"}, T_W0 + 10, T_W0 + 40)))
+        self.assertEqual(self.rows(r)["Window"], F)
+        self.assertEqual(r.run, F)
+
+    def test_last_30_s_of_the_window_missing_fails(self):
+        r = self.check(export_text=text(drop(GOOD, {"state_sample", "underrun_sample"}, T_W1 - 30, T_W1)))
+        self.assertEqual(self.rows(r)["Window"], F)
+        self.assertEqual(r.run, F)
 
     # Continuity on the AVD: corrected by the audio clock e only when both samples say emulator,
     # Underruns reads Pass, the timestamps span at least 180 s and |e| <= 0.5 %.
@@ -649,6 +1277,47 @@ class Cases(unittest.TestCase):
             code, calls = self.sample_main(out)
             self.assertEqual((code, calls), (3, []))
             self.assertEqual(open(out).read(), "sample A\n")
+
+    # The tool check of trial.md 3.1b: lists what it can read, judges nothing
+
+    def inspect(self, **over):
+        args = dict(export_text=text(GOOD), sample_a=sample(T_A, pid=REAL_PID), sample_b=sample(T_B, pid=REAL_PID), crash_before="", crash_after="",
+                    dumpsys_before=real("d0-before-install"), dumpsys=real("d1-playing-locked"))
+        args.update(over)
+        return tr.inspect(**args)
+
+    def test_inspect_lists_readable_files_and_judges_nothing(self):
+        lines, code = self.inspect()
+        self.assertEqual(code, 0)
+        self.assertFalse(any(x.startswith("RUN") or x.split(":")[0] in ROWS for x in lines))
+        self.assertTrue(lines[0].startswith("TOOL CHECK ONLY"))
+        self.assertIn("1 of pid 3165", "\n".join(lines))
+
+    def test_inspect_names_what_it_cannot_read(self):
+        bad = dump().replace("# Native state caching", "Audio routes:")
+        lines, code = self.inspect(dumpsys=bad, export_text=text(add(GOOD, {"k": "new_kind", "t": 5 * S})))
+        self.assertEqual(code, 2)
+        joined = "\n".join(lines)
+        self.assertIn("cannot read: record kinds the reader does not know: new_kind", joined)
+        self.assertIn("cannot read: cannot read this form", joined)
+        self.assertNotIn("RUN", joined)
+
+    def test_inspect_never_opens_a_short_window_for_a_phone(self):
+        # The tool check has no --min-window; read still refuses a short window for a phone.
+        with tempfile.TemporaryDirectory() as d:
+            paths = {}
+            for name, body in (("e", text(GOOD)), ("a", json.dumps(sample(T_A))), ("b", json.dumps(sample(T_B))), ("c", ""), ("x", BEFORE), ("y", dump())):
+                paths[name] = os.path.join(d, name)
+                open(paths[name], "w").write(body)
+            common = ["--export", paths["e"], "--sample-a", paths["a"], "--sample-b", paths["b"], "--crash-before", paths["c"], "--crash-after", paths["c"],
+                      "--dumpsys-audio-before", paths["x"], "--dumpsys-audio", paths["y"]]
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(tr.main(["inspect"] + common), 0)
+                self.assertEqual(tr.main(["read"] + common + ["--min-window", "180"]), 3)
+                with self.assertRaises(SystemExit) as e:
+                    tr.main(["inspect"] + common + ["--min-window", "180"])
+                self.assertEqual(e.exception.code, 3)
+            self.assertNotIn("RUN:", out.getvalue())
 
     # Sample command parsing
 

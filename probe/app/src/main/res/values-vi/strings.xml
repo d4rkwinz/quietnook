@@ -9,6 +9,6 @@
     <string name="state_stopped">Đã dừng</string>
     <string name="state_write_error">Đã dừng: lỗi đầu ra âm thanh</string>
     <string name="status_counts">Khung: %1$d · Hụt bộ đệm: %2$s</string>
-    <string name="status_na">không có</string>
+    <string name="status_na">chưa có số liệu</string>
     <string name="status_run">Lượt chạy %1$s</string>
 </resources>
