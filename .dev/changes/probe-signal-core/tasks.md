@@ -1,10 +1,10 @@
 # Tasks: probe-signal-core
 
-## Progress: [0/11]
+## Progress: [10/11]
 
 ## 1. Toolchain
 
-- [ ] 1.1 Create these files. If the build fails on this pairing, stop and report to the lead; do not change versions.
+- [x] 1.1 Create these files. If the build fails on this pairing, stop and report to the lead; do not change versions.
   - `probe/settings.gradle.kts`, which includes `:core`.
   - `probe/gradle.properties` with `org.gradle.jvmargs=-Xmx1g` and `org.gradle.workers.max=2`, so every build, the contract commands included, stays within 1 GB of heap and 2 workers.
   - `probe/.gitignore` with `build/`, `.gradle/` and `.kotlin/`.
@@ -24,17 +24,17 @@
 
 ## 2. Generators and profile
 
-- [ ] 2.1 Add `ProbeProfile.kt`, with every declared value of the blueprint table including `bedEnabled`, and `signal/Generator.kt`, `Sine.kt`, `PinkNoise.kt` and `SyncChirp.kt`. · Test:
+- [x] 2.1 Add `ProbeProfile.kt`, with every declared value of the blueprint table including `bedEnabled`, and `signal/Generator.kt`, `Sine.kt`, `PinkNoise.kt` and `SyncChirp.kt`. · Test:
   - `probe/core/src/test/kotlin/quietnook/probe/core/ProbeProfileTest.kt`: `declaredValuesMatchBlueprint`, which checks every value of the blueprint table.
   - `probe/core/src/test/kotlin/quietnook/probe/core/SignalGeneratorsTest.kt`: `sineIsPhaseContinuousAcrossBlocks`, `pinkNoiseIsRepeatableForASeed`, `pinkNoiseFallsThreeDecibelsPerOctave`, `everyGeneratorStaysWithinFullScale`, `syncChirpMatchesReferenceFromItsFrame` and `chirpInThePastIsRejected`. `chirpInThePastIsRejected` also asserts that a chirp overlapping a scheduled chirp throws.
 
 ## 3. Mixer
 
-- [ ] 3.1 Add `mix/Slot.kt`, `mix/Bus.kt` and `mix/RoomSet.kt`: the porch and café tone sets, with slot index 0 (the first slot, product slot 1) holding the bed and the tone at half the slot maximum each. Add the level curve and the envelope smoothing, with a test hook that exposes the gain envelope. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt`
+- [x] 3.1 Add `mix/Slot.kt`, `mix/Bus.kt` and `mix/RoomSet.kt`: the porch and café tone sets, with slot index 0 (the first slot, product slot 1) holding the bed and the tone at half the slot maximum each. Add the level curve and the envelope smoothing, with a test hook that exposes the gain envelope. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt`
   - `levelZeroIsExactSilence`, `levelCurveIsMonotonic`, `invalidLevelOrSlotIsRejected` and `slotOneBedAndToneStayWithinSlotMaximum`.
   - `gainEnvelopeStepStaysWithinSmoothingSlope` checks that the gain reaches the target within 2 400 samples plus one block, and that no step exceeds the slope by more than 1e-6 of the slot maximum gain.
   - `sweepingOneSlotChangesOnlyItsOwnBand` sweeps each of the five slots of both stand-ins.
-- [ ] 3.2 Add to `mix/Mixer.kt`:
+- [x] 3.2 Add to `mix/Mixer.kt`:
   - the porch stand-in at full envelope from frame 0;
   - the room switch, with linear envelopes whose sum is at most 1, retired gain exactly 0.0 and fade-in end exactly 1.0;
   - retirement, and the pool of 4 buses plus one spare, whose reused bus resets its generators at its start frame;
@@ -46,17 +46,17 @@
   - `retirementWithBedMatchesNeverExistedReference` and `rapidSwitchesLeaveOneActiveBusAfterInterval`.
   - `fullPoolUsesSpareBusAndLatestRoomWins` checks the allocated-bytes counter, that `cutFades` rises by 1, and that the last room requested is the one heard.
   - `sameRoomSelectionChangesNothing`.
-- [ ] 3.3 Add the master mute gate after the chirp mix. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/MuteGateTest.kt`
+- [x] 3.3 Add the master mute gate after the chirp mix. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/MuteGateTest.kt`
   - `muteReachesExactDigitalSilenceIncludingChirp`.
   - `mutedLevelChangesAreSilentAndUnmuteRestoresMix` checks that `busesStarted` is unchanged and that levels are within 0.1 dB of the same commands rendered without mute.
-- [ ] 3.4 Check the declared ceiling of −1 dBFS (0.8913) in the worst case and through the pool-full sequence. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/PeakCeilingTest.kt` (`worstCaseStaysAtOrBelowCeiling`)
+- [x] 3.4 Check the declared ceiling of −1 dBFS (0.8913) in the worst case and through the pool-full sequence. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/PeakCeilingTest.kt` (`worstCaseStaysAtOrBelowCeiling`)
 
 ## 4. Analysis and allocation
 
-- [ ] 4.1 Add `analysis/Levels.kt` (peak dBFS, windowed RMS, digital silence by `== 0.0f`) and `analysis/Goertzel.kt` (rectangular window, amplitude-calibrated). · Test: `probe/core/src/test/kotlin/quietnook/probe/core/AnalysisTest.kt`
+- [x] 4.1 Add `analysis/Levels.kt` (peak dBFS, windowed RMS, digital silence by `== 0.0f`) and `analysis/Goertzel.kt` (rectangular window, amplitude-calibrated). · Test: `probe/core/src/test/kotlin/quietnook/probe/core/AnalysisTest.kt`
   - `peakRmsAndGoertzelMatchKnownSignals`: a full-scale sine reads 0 dBFS peak, −3.01 dBFS RMS and a 0 dBFS Goertzel level.
   - `digitalSilenceRejectsOneNonZeroSample`.
-- [ ] 4.2 Make the single-threaded render path allocation-free (preallocated buffers, no boxing, no per-block lambdas). · Test: `probe/core/src/test/kotlin/quietnook/probe/core/RenderAllocationTest.kt` (`steadyStateRenderAllocatesNothing`). The test first asserts that the runtime's input arguments contain `-XX:-DoEscapeAnalysis`.
+- [x] 4.2 Make the single-threaded render path allocation-free (preallocated buffers, no boxing, no per-block lambdas). · Test: `probe/core/src/test/kotlin/quietnook/probe/core/RenderAllocationTest.kt` (`steadyStateRenderAllocatesNothing`). The test first asserts that the runtime's input arguments contain `-XX:-DoEscapeAnalysis`.
 
 ## 5. CI and docs
 
@@ -64,8 +64,8 @@
   - Job `probe-core` runs on `pull_request` with `paths` `probe/**` and `.github/workflows/probe-core.yml`, and with `permissions: contents: read`.
   - Steps, each one `- uses:` or `- run:` line, in this order: `actions/checkout@v4` with `persist-credentials: false`; `gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` (v6.5.0); `actions/setup-java@v4` with `distribution: temurin` and `java-version: '17'`; `run: cd probe && ./gradlew :core:test`.
   - No `if:`, no `continue-on-error:` and no write permission.
-- [ ] 5.2 Add `cd probe && ./gradlew :core:test` to Build Commands in `.dev/project.md` and as a gate in `.orpus/protocol/process-contract.md` (owner-review by its own text). In both files, the label probe-only is on the same line as the command; the product stack stays undecided. Correct the sentences that say no code or test command exists (`.dev/project.md` Overview and Build Commands; the "no application code yet" sentence of the process contract) to say that the only code is the M0 probe and that the product stack stays undecided. In the first 20 lines of each test file, put a header comment saying the results are engineering evidence only and do not count for QN-01, QN-02 or an M0 threshold, and put a line in the PR body saying the same. · Check: criteria `probe-command-documented`, `test-headers-state-evidence-boundary` and `evidence-boundary-stated`; neither file chooses a stack.
-- [ ] 5.3 Before handoff, run criteria `no-media-files` and `no-personal-data`, and the gates `node .github/scripts/check-links.cjs` and `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` from the repository root. · Check: all four exit 0.
+- [x] 5.2 Add `cd probe && ./gradlew :core:test` to Build Commands in `.dev/project.md` and as a gate in `.orpus/protocol/process-contract.md` (owner-review by its own text). In both files, the label probe-only is on the same line as the command; the product stack stays undecided. Correct the sentences that say no code or test command exists (`.dev/project.md` Overview and Build Commands; the "no application code yet" sentence of the process contract) to say that the only code is the M0 probe and that the product stack stays undecided. In the first 20 lines of each test file, put a header comment saying the results are engineering evidence only and do not count for QN-01, QN-02 or an M0 threshold, and put a line in the PR body saying the same. · Check: criteria `probe-command-documented`, `test-headers-state-evidence-boundary` and `evidence-boundary-stated`; neither file chooses a stack.
+- [x] 5.3 Before handoff, run criteria `no-media-files` and `no-personal-data`, and the gates `node .github/scripts/check-links.cjs` and `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` from the repository root. · Check: all four exit 0.
 
 ---
 
@@ -87,3 +87,9 @@
   - `paths` sits under `pull_request`;
   - Gradle flags between `./gradlew` and `:core:test` carry no value, so `--max-workers=2` is refused. The limits stay in `probe/gradle.properties`.
 - Every `.kt` file under `probe/core/src/test`, helpers included, carries the evidence header in its first 20 lines.
+
+## Notes from the coding part (dev)
+
+- 5.1 stays open in this file: criterion `ci-workflow-shape` passes, and the other half of its check, the `probe-core` job on the PR head, can only run after the push. Its result is reported with the PR.
+- Gradle 9.4.1 needs no explicit `junit-platform-launcher`: the Kotlin plugin adds 1.10.1 to `testRuntimeOnly`, and it is in the lockfile.
+- The change is not archived before the PR. Criterion `no-personal-data` excludes its own pattern file by the path `.dev/changes/probe-signal-core/criteria.json`; after an archive that file would sit under `.dev/archive/` and the criterion would match its own patterns.
