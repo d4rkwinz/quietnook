@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Pinned Android toolchain
-The system SHALL build the Android modules `probe/engine` (library, AAR) and `probe/app` (application, APK) in the existing `probe/` Gradle root with Gradle 9.4.1, AGP 9.2.1 and its built-in Kotlin 2.2.10, a JDK 17 toolchain, compileSdk 37, build tools 37.0.0, targetSdk 36, minSdk 24 and Media3 1.11.2, with no Compose and no other AndroidX library in the app. Every module SHALL lock its dependencies in strict mode, and the build SHALL verify every downloaded artifact against `probe/gradle/verification-metadata.xml` by SHA-256, including the macOS and Linux `aapt2` jars. The release build SHALL be minified with R8, not debuggable, and signed only with the debug signing config. `probe/core` stays a JVM module with no Android dependency, and this change does not edit it.
+The system SHALL build the Android modules `probe/engine` (library, AAR) and `probe/app` (application, APK) in the existing `probe/` Gradle root with Gradle 9.4.1, AGP 9.2.1 and its built-in Kotlin 2.2.10, a JDK 17 toolchain, compileSdk 37, build tools 37.0.0, targetSdk 36, minSdk 24 and Media3 1.11.2, with no Compose and no other AndroidX library in the app. Every module SHALL lock its dependencies in strict mode, and the build SHALL verify every downloaded artifact against `probe/gradle/verification-metadata.xml` by SHA-256, including the macOS and Linux `aapt2` jars, with `<verify-metadata>true</verify-metadata>` as Gradle writes it; neither `probe/gradle.properties` nor the workflow SHALL turn verification off. The release build SHALL be minified with R8, not debuggable, and signed only with the debug signing config. `probe/core` stays a JVM module with no Android dependency, and this change does not edit it.
 
 #### Scenario: A clean checkout builds the APK and the AAR for its head
 - WHEN a contributor with JDK 17 and the Android SDK runs `cd probe && ./gradlew :engine:assembleRelease :app:assembleRelease -Pprobe.sourceRevision=<head sha>` on a clean checkout
@@ -18,14 +18,14 @@ The system SHALL build the Android modules `probe/engine` (library, AAR) and `pr
 - THEN the build fails with Gradle's dependency verification error
 
 ### Requirement: Render thread
-The system SHALL render the change 1 `Mixer` on one dedicated thread at audio priority and write each 480-frame block of mono 32-bit float at 48 000 Hz to a streaming `AudioTrack` with usage media and a buffer of `max(getMinBufferSize, 9 600 × 4)` bytes, with blocking writes; a negative minimum size refuses to start and is logged. The render loop SHALL take no lock, do no disk or UI work and allocate nothing in steady state. It SHALL count short writes and write the remainder before the next block. A negative write result SHALL end the loop with a recorded write error.
+The system SHALL render the change 1 `Mixer` on one dedicated thread at audio priority and write each 480-frame block of mono 32-bit float at 48 000 Hz to a streaming `AudioTrack` with usage media and a buffer of `max(getMinBufferSize, 9 600 × 4)` bytes, with blocking writes; a negative minimum size refuses to start and is logged. Every `Mixer` call, construction and any later chirp scheduling included, SHALL happen on the render thread; other threads reach the `Mixer` only through commands in the command ring. The render loop SHALL take no lock, do no disk or UI work and allocate nothing in steady state. It SHALL count short writes and write the remainder before the next block. A negative write result SHALL end the loop with a recorded write error.
 
 #### Scenario: Declared audio values
 - WHEN `ProbeAudioConfig` is read
 - THEN it holds 48 000 Hz, mono float, a 480-frame block, a minimum buffer of 38 400 bytes, usage media, a command ring of 256 records, a render event ring of 4 096 records of 10 longs, sample intervals of 1 s, 10 s and 60 s, and the trial preset
 
 #### Scenario: Steady-state render allocates nothing
-- WHEN the render loop runs ten seconds of blocks with the core `Mixer` against a fake sink after warm-up, with escape analysis off
+- WHEN the render loop runs ten seconds of blocks with the core `Mixer` against a fake sink after warm-up, in a test JVM started with `-XX:-DoEscapeAnalysis` and `-XX:TieredStopAtLevel=1`, which the test asserts first (C2 compilation gave false allocation counts)
 - THEN the rendering thread's allocated-byte counter does not rise beyond the measured cost of reading it
 
 #### Scenario: A short write is counted and completed
@@ -82,7 +82,7 @@ The system SHALL host the render thread in a Media3 `MediaSessionService` driven
 - THEN the same process and run keep rendering, and `frames_rendered` keeps rising
 
 #### Scenario: Play is refused in the background
-- WHEN Play is requested by adb while no Activity of the app is visible
+- WHEN the probe Activity was shown as the resumed activity, HOME was pressed, and Play is then requested by adb while no Activity of the app is visible
 - THEN the request is refused with the event `play_refused_background`, no frame is rendered and the process does not crash
 
 ### Requirement: Exact manifest
@@ -94,7 +94,7 @@ The merged manifest of the APK SHALL request exactly `android.permission.FOREGRO
 
 #### Scenario: No network code and no device names
 - WHEN the sources of `probe/engine` and `probe/app` are searched
-- THEN no network class, `getProductName` or `getAddress` is used
+- THEN no network class, `getProductName` or `getAddress`, and no Kotlin property `productName` or `address`, is used
 
 ### Requirement: Instruments and event log
 The system SHALL keep three sources of records, each written by one thread: a render ring of 4 096 preallocated records of 10 longs (kind, time and 8 values) written only by the render thread, which rejects a second producer thread and any kind that is not a render kind; a locked queue for main-thread events; and the logger thread's own samples. The logger thread drains both every second and on lifecycle events, and writes each drained batch to the run file at once, with no line left in a user-space buffer. A run is one process lifetime: it starts with a random run ID of 32 hex characters when the engine first starts in a process. Times are nanoseconds since run start from the elapsed realtime clock; no time of day is stored. The records are listed in the blueprint, among them per-second state samples of foreground state, service type, keyguard, media volume and output device type, underrun samples taken every second of elapsed time, and `AudioTrack` timestamps every 10 s with failed reads counted. A full render ring drops the record and counts it, and never blocks the render thread.
@@ -127,7 +127,7 @@ The system SHALL serialize the log as versioned JSON lines (`quietnook.probe.exp
 - THEN the output matches no email, MAC address, phone number, `/data/`, `/storage/` or `/sdcard` pattern and no macOS home folder path
 
 #### Scenario: Invalid run IDs are refused
-- WHEN the provider is asked for run IDs such as `../x`, an empty ID or 31 hex characters
+- WHEN the provider on the emulator is asked for the run IDs `%2E%2E%2Fx`, an empty ID, 31 or 33 hex characters, upper-case hex, or a well-formed ID with no run file
 - THEN it serves nothing
 
 #### Scenario: The log survives a kill while playing
@@ -149,14 +149,14 @@ The system SHALL provide one platform `Activity` built with plain Views: Play an
 - THEN both hold the same non-empty set of string names, and `app_name` contains QuietNook in both
 
 ### Requirement: CI build
-The system SHALL run a CI job `probe-android` on pull requests that touch `probe/` or its workflow. It checks out the PR head commit with commit-pinned actions on Node 24, validates the Gradle wrapper with the commit-pinned action, runs the core and engine JVM tests, builds the release AAR and APK, checks the APK manifest and prints the SHA-256 of the APK and the AAR. It SHALL publish nothing in any form (no artifact, release or other upload; Owner decision, 2026-12-30), SHALL have no write permission and SHALL read no secret. No step may hide a failure.
+The system SHALL run a CI job `probe-android` on pull requests that touch `probe/` or its workflow. It checks out the PR head commit with commit-pinned actions on Node 24, validates the Gradle wrapper with the commit-pinned action, runs the core and engine JVM tests, builds the release AAR and APK, checks the APK manifest and prints the SHA-256 of the APK and the AAR. It SHALL publish nothing in any form (no artifact, release or other upload; Owner decision, 2026-12-30), SHALL have no write permission and SHALL read no secret. No step may hide a failure, and no test may be filtered or excluded. The workflow writes `on:` as a map and gives its steps no `name:` keys, so each step starts with `- uses:` or `- run:`.
 
 #### Scenario: The job builds and checks without publishing
 - WHEN the job runs on a PR head
 - THEN its log shows the passed engine tests, the manifest check and the two SHA-256 values, and the run has no artifact
 
 ### Requirement: One tester build per head
-The tester SHALL build the release APK once per evaluated head that needs the emulator or the phone, from a checkout with no change to a tracked file, and SHALL record it outside the repository in a folder named after the head, with its SHA-256 beside it. Every other APK check, the AVD rehearsal and the phone install SHALL use that file and SHALL refuse it unless it lies in the folder of the head being evaluated, matches its recorded SHA-256 and carries that head's version name.
+The tester SHALL build the release APK once per evaluated head that needs the emulator or the phone, from a checkout with no change to a tracked file, and SHALL record it outside the repository in a folder named after the head, with its SHA-256 beside it. Every other APK check, the AVD rehearsal and the phone install SHALL use that file and SHALL refuse it unless it lies in the folder of the head being evaluated, matches its recorded SHA-256 and carries that head's version name. That folder is the only write of the evaluation outside `.orpus/reports/`, and the evaluation does not remove it. Right after the evaluation passes, the lead SHALL copy the APK and its SHA-256 file to a lasting folder outside the repository and check the hash there.
 
 #### Scenario: An APK from another build is refused
 - WHEN the recorded APK was replaced after the build, or the head moved to a new commit after the build
@@ -166,24 +166,48 @@ The tester SHALL build the release APK once per evaluated head that needs the em
 - WHEN the APK is about to be installed on the phone
 - THEN its SHA-256 equals the value recorded in the evaluation of that head, or the install does not happen
 
+#### Scenario: A lost APK needs a new evaluation
+- WHEN both the temp copy and the lasting copy of the evaluated APK are lost before the phone run
+- THEN a new build of the same head is used only after `apk-builds-for-head`, `apk-manifest-exact` and both emulator criteria pass again on the new file and its SHA-256 is recorded
+
 ### Requirement: Early device trial procedure
-The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass. A reader script in the change folder SHALL compute every result from the export and the host samples. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
+The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass, and zero samples in the window is never a pass. A reader script in the change folder SHALL compute every result from files the run collected: the export, the host samples, the crash logs before and after, and the `dumpsys audio` file. It SHALL take the SDK level and the media volume from the export and SHALL take no typed value that a collected file can give; the only typed inputs are the Owner's two listening answers. It SHALL end with one line `RUN: Pass`, `RUN: Fail` or `RUN: Can't check yet` and exit 0, 1 or 2 to match. A unit test script beside it SHALL prove the reader's results on in-memory cases. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
 
 #### Scenario: A silent or stalled run fails
-- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second, a per-second sample is missing while the process is unchanged, a write error is logged, an AudioHardening entry names the package on Android 17, or the Owner does not hear the probe after the run while it reports playing
+- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second, a per-second sample is missing while the process is unchanged, a write error or a loop end is logged between the samples, an AudioHardening entry names the package on Android 17, the crash log names the package more often after the run than before, or the Owner does not hear the probe after the run while it reports playing
 - THEN the reader reports Fail for that result
+
+#### Scenario: Zero samples in the window is never a pass
+- WHEN the window holds fewer than floor(W1 − W0 − 10 s) − 2 state samples or underrun samples, or the first or last of them is more than 2 s from the window's edges
+- THEN each row that reads window samples reports Fail when sample B has the run ID and PID of sample A, and Can't check yet otherwise
+
+#### Scenario: An export of another run cannot pass
+- WHEN the export's header names another run ID than sample A
+- THEN the reader prints "export is of another run", and no row that reads the export reports Pass
+
+#### Scenario: A missing input cannot pass
+- WHEN a listening answer is missing, or the device record says SDK 37 or above and the `dumpsys audio` file is missing or empty, or a crash log file is missing
+- THEN the row that needs it reports Can't check yet, and the RUN line is not Pass
+
+#### Scenario: The reader prints one run result
+- WHEN the reader has printed its ten result rows
+- THEN it prints `RUN: Pass` and exits 0 only when every row passes (Hardening "n/a" below SDK 37 counts as Pass), `RUN: Fail` with exit 1 when any row fails, and `RUN: Can't check yet` with exit 2 otherwise
 
 #### Scenario: Clock results come from intervals
 - WHEN the phone's `/proc/uptime` is read at the start and end with the Mac's `CLOCK_MONOTONIC_RAW` before and after each read
-- THEN the reader computes the drift with an uncertainty of half the summed round trips plus the uptime resolution, and reports Pass only when the whole interval lies within ±1 s, Fail when it lies wholly outside, and Can't check yet otherwise
+- THEN the reader computes the drift with an uncertainty of half the summed round trips plus 0.02 s (10 ms resolution at each end), and reports Pass only when the whole interval lies within ±1 s, Fail when it lies wholly outside, and Can't check yet otherwise
 
 #### Scenario: A disturbed run is not a pass
-- WHEN the locked and unplugged window is shorter than 60 minutes, the output device is not the built-in speaker, the media volume is 0, or the keyguard never locked
+- WHEN the locked and unplugged window is shorter than 60 minutes, a state sample of the window shows the keyguard unlocked, no power record or screen-off record is found, the output device is not the built-in speaker, or the media volume is 0
 - THEN the run is "can't check yet", never pass
 
+#### Scenario: The reader's cases pass without a device
+- WHEN `trial_read_test.py` runs under `python3 -I`
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input and clock-edge cases each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK`
+
 #### Scenario: The procedure is rehearsed on the probe AVD
-- WHEN sections 3.2 to 3.10 are run on the probe AVD with a 3-minute window and the emulator's power commands in place of the cable
-- THEN every step runs or has its stated fallback, every changed setting is restored, and the reader prints every result row
+- WHEN sections 3.2 to 3.10 are run on the probe AVD with a 3-minute window and the emulator's power commands in place of the cable, with scratch files only under `.orpus/reports/rehearsal-<head12>`
+- THEN every step runs or has its stated fallback, every changed setting is restored, the reader prints every result row and the RUN line, the listening answers are recorded as typed test inputs and never as listening, and no spoiled copy of the evidence prints Pass for its spoiled row
 
 ### Requirement: Evidence boundary
 The system SHALL state, in the header of every engine test file, in `trial.md` and in the PR body, that JVM, CI and emulator results and the early device check are engineering evidence only: they do not count for QN-01, QN-02 or an M0 threshold, and the early check's numbers are never reported for either candidate. Without a recorder, the early check shows that audio was submitted and presented without interruption, not that it was heard throughout.

@@ -2,7 +2,7 @@
 
 **Status**: draft
 
-Revised 2026-12-30 after the critique of 062fe0e and the lead's decisions on it (see "Settled decisions").
+Revised 2026-12-30 after the critique of 062fe0e and the lead's decisions on it, and again after the tester's review of the draft criteria (see "Settled decisions").
 
 ## Summary
 
@@ -27,8 +27,8 @@ The Owner, who runs the early check on their phone; the M0 builder; the independ
 4. As the Owner, I want the manifest to ask for nothing beyond what the trial needs, with no network permission and no personal data in the export, so that the probe on my personal phone reads and sends nothing.
 
 ### Success Criteria
-- [ ] The engine and app build on Gradle 9.4.1, AGP 9.2.1, Kotlin 2.2.10 and JDK 17 with compileSdk 37, targetSdk 36, minSdk 24 and Media3 1.11.2, with no Compose; every dependency is locked strictly and verified by SHA-256, both `aapt2` jars included; lock drift and a tampered checksum each fail the build; R8 stays on within the 1 GB Gradle heap.
-- [ ] The render thread writes 480-frame blocks of 48 000 Hz mono float to a streaming `AudioTrack` with a buffer of `max(getMinBufferSize, 38 400)` bytes, takes no lock and allocates nothing in steady state, completes short writes and ends on a write error.
+- [ ] The engine and app build on Gradle 9.4.1, AGP 9.2.1, Kotlin 2.2.10 and JDK 17 with compileSdk 37, targetSdk 36, minSdk 24 and Media3 1.11.2, with no Compose; every dependency is locked strictly and verified by SHA-256, both `aapt2` jars included, with `verify-metadata` on and verification never turned off; lock drift and a tampered checksum each fail the build; R8 stays on within the 1 GB Gradle heap.
+- [ ] The render thread writes 480-frame blocks of 48 000 Hz mono float to a streaming `AudioTrack` with a buffer of `max(getMinBufferSize, 38 400)` bytes, takes no lock and allocates nothing in steady state (measured in a test JVM with `-XX:-DoEscapeAnalysis` and `-XX:TieredStopAtLevel=1`), completes short writes and ends on a write error.
 - [ ] Only the render thread creates, writes and releases its track; Stop never blocks the main thread; Play is refused until the previous loop ended; Stop then Play keeps one live loop.
 - [ ] Commands pass from the main thread to the render thread through a 256-record lock-free ring: one million commands from a producer thread arrive exactly once and in order at a consumer thread, also with a slowed producer or consumer; a full ring refuses without blocking; a second producer or consumer thread is refused; invalid commands never enter the ring.
 - [ ] Playback starts only with an Activity visible; then the service is in the foreground with type media playback, keeps rendering with the screen off and on battery, and leaves the foreground at once after Stop; Play in the background is refused and logged without a crash.
@@ -36,9 +36,9 @@ The Owner, who runs the early check on their phone; the M0 builder; the independ
 - [ ] Instruments come from three single-writer sources (render ring, main-thread queue, logger samples) and record per second the underrun count, foreground state, service type, keyguard, media volume and output device type, plus timestamps every 10 s, render statistics, short writes and errors, lifecycle events, the previous exit reason (API 30+) and device samples (60 s), as offsets from run start with no time of day.
 - [ ] The export is allowlisted JSON lines that refuse any other kind or field and hold no personal data pattern, readable only through a `DUMP`-protected provider for valid run IDs, also after a force-stop, with at most 3 s of records lost.
 - [ ] CI job `probe-android` builds from the PR head with commit-pinned actions, runs the core and engine tests, checks the APK manifest and prints the SHA-256 of the APK and AAR; it has no publishing step of any kind, no write permission and reads no secret.
-- [ ] The tester builds the APK once per head from a clean checkout; every other APK check, the rehearsal and the phone refuse any file that is not that build of the head being evaluated.
-- [ ] On the probe AVD the APK built for the head plays, stops and plays again, keeps rendering with power off and the screen off, keeps its log through a force-stop, and refuses Play in the background.
-- [ ] `trial.md` gives every step of the early check with fallbacks, the reader script's interface and rules that need positive evidence for every pass; the procedure is rehearsed on the AVD; its results are not merge criteria.
+- [ ] The tester builds the APK once per head from a clean checkout; every other APK check, the rehearsal and the phone refuse any file that is not that build of the head being evaluated. The lead keeps that file in a lasting folder from the day the evaluation passes; a lost file needs a new evaluation.
+- [ ] On the probe AVD the APK built for the head plays, stops and plays again, keeps rendering with power off and the screen off, keeps its log through a force-stop, serves nothing for invalid run IDs, and refuses Play in the background.
+- [ ] `trial.md` gives every step of the early check with fallbacks, the reader script's interface and rules that need positive evidence for every pass; the reader takes every judged value from a collected file, never passes on zero samples, and ends with one RUN line and exit code; its unit cases pass without a device; the procedure is rehearsed on the AVD with the listening answers recorded as typed test inputs; its results are not merge criteria.
 - [ ] The engine test headers, `trial.md` and the PR body state the evidence boundary.
 
 ### Constraints
@@ -67,9 +67,7 @@ Each has the default this proposal uses. None blocks writing the code. Q8, Q10 a
 - Q8 Owner: plan O7 (phone model and Android version) and O4 (consent to use the personal phone, Do Not Disturb, airplane mode, Wi-Fi and Bluetooth off, uninstall and restore). Also: may the phone's model name appear in the public PR, or only in a private note? Default: until the Owner answers, the PR names only the Android version and SDK level. Needed before the phone run.
 - Q9 `AudioTrack` buffer. Default: `max(getMinBufferSize, 9 600 × 4)` bytes (at least 200 ms), performance mode not set; the real size in frames is logged. A probe value, not a product value.
 - Q10 Owner: the probe plays aloud on the built-in speaker for over an hour. Default volume: about half the maximum media index, chosen by the Owner and recorded; exposure limits are frozen only in change 3 (M0-T24). The Owner confirms the volume and the duration before the run.
-- Q11 Change 1's criterion `no-android-dependency` reads `probe/settings.gradle.kts` and `probe/gradle/libs.versions.toml`, which this change extends with Android entries. Default: that check belongs to change 1's contract; this contract checks instead that `probe/core` is unchanged and free of Android. The lead confirms.
-
-Q12, Q13, Q14 and Q15 (the public APK) are settled below.
+Q11, Q12, Q13, Q14 and Q15 (the public APK) are settled below.
 
 ### Settled decisions
 Owner decision, 2026-12-30, relayed by the lead to this branch.
@@ -87,8 +85,20 @@ Lead decisions on the critique of 062fe0e, 2026-12-30 (dispatch to this branch).
 | Q12 | Current action majors pinned to a commit: checkout v7.0.1, setup-java v6.3.0; wrapper validation stays at its pinned commit. | `@v4` tags |
 | Q13 | Answered: the Ubuntu 24.04 runner image has platform `android-37.0` and build tools 37.0.0. No SDK install step. | Install with the runner's `sdkmanager` |
 | N11 | R8 stays on. If the 1 GB heap is too little, stop and report. | — |
-| N12 | About 20 criteria; no spec item without proof. | 27 criteria |
+| N12 | About 20 criteria; no spec item without proof. After the tester's review the contract has 24, the new ones each closing a gap the review found (`process-gates`, `trial-reader-cases`). | 27 criteria |
 | Trial | Every pass needs positive evidence; an absent record is never a pass. | Pass on absence of bad records |
+
+Lead decisions on the tester's review of the draft criteria, 2026-12-30 (dispatch to this branch).
+
+| ID | Decision | Supersedes |
+|---|---|---|
+| Q11 | Confirmed: change 1's criterion `no-android-dependency` belongs to change 1's contract. This contract checks instead that `probe/core` is unchanged and free of Android (`core-stays-jvm-and-untouched`). | Open question Q11 |
+| F2 | Evaluation scratch goes under `.orpus/reports/mutants/<head12>` (the six breaks), `.orpus/reports/mutants/lock-<head12>` (lock and verification drift), `.orpus/reports/<criterion id>-<head12>` (manifest and emulator criteria) and `.orpus/reports/rehearsal-<head12>` (rehearsal), each deleted at the end and never committed. The APK folder `qn-probe-<head sha>` is the one write outside `.orpus/reports/`. | Temp folders from `mktemp` |
+| F3 | Six named-test breaks: the four of 2e1eec6, an allocation in the block path and Play starting a second loop while the first is stopping. | Four breaks |
+| F4, F5 | No result may rest on a hand-typed value that the reader can take from a collected file or the export. Zero samples in the window is never Pass. The reader prints one final RUN line with an exit code. New criterion `trial-reader-cases`. | Typed SDK, volume, crash count and line counts; no run result line |
+| F6 | The rehearsal's listening answers are typed test inputs and are recorded as such, never as listening. | The tester listens on the Mac |
+| APK custody | Right after the evaluation passes, the lead copies the APK and its `.sha256` to a lasting folder outside the repository and checks the hash there and before install. A lost file needs a new evaluation of the APK criteria for a new build of the same head. | APK only in the temp folder |
+| Test JVM | The engine's test JVM runs with `-XX:-DoEscapeAnalysis` and `-XX:TieredStopAtLevel=1`, as change 1's does, because C2 compilation gave false allocation counts; the allocation test asserts both. | `-XX:-DoEscapeAnalysis` alone |
 
 ## Scope
 
@@ -99,7 +109,7 @@ Lead decisions on the critique of 062fe0e, 2026-12-30 (dispatch to this branch).
 - Root build, settings, catalog, properties, `.gitignore`, lockfiles, verification metadata
 - 28 engine JVM tests in 8 files
 - CI job `probe-android` and `probe/scripts/check_apk_manifest.py`
-- `trial.md` and `trial_read.py`: emulator smoke setup, the early device check procedure, the reader and the AVD rehearsal
+- `trial.md`, `trial_read.py` and `trial_read_test.py`: emulator smoke setup, the early device check procedure, the reader, its unit cases and the AVD rehearsal
 - Probe-only Android build command in `.dev/project.md` and the process contract
 - The plan's section 2 update for change 2b (task 6.4, after change 1 merges)
 
@@ -126,8 +136,8 @@ Lead decisions on the critique of 062fe0e, 2026-12-30 (dispatch to this branch).
 | `probe/scripts/check_apk_manifest.py` (new) | Manifest check that CI runs |
 | `.github/workflows/probe-android.yml` (new) | CI job `probe-android`, no publishing step |
 | `.dev/project.md`, `.orpus/protocol/process-contract.md` | Probe-only Android build gate (the process contract is owner-review by its own text) |
-| `.dev/changes/probe-signal-core/plan.md` | Section 2: change 2 row and new row 2b (task 6.4, after change 1 merges) |
-| `.dev/changes/probe-audio-service/` | This proposal, `trial.md`, `trial_read.py`, `criteria.json` |
+| `.dev/changes/probe-signal-core/plan.md`, `.dev/changes/probe-signal-core/blueprint.md` | Plan section 2: change 2 row and new row 2b; blueprint: one-line correction that every `Mixer` call, chirps included, happens on the render thread (task 6.4, after change 1 merges) |
+| `.dev/changes/probe-audio-service/` | This proposal, `trial.md`, `trial_read.py`, `trial_read_test.py`, `criteria.json` |
 
 ## Dependencies
 
@@ -146,9 +156,11 @@ Lead decisions on the critique of 062fe0e, 2026-12-30 (dispatch to this branch).
 | Android 17 silences the app without an exception | Continuity, Heard and the Hardening row fail the run |
 | A phone that wakes its screen on unplug voids every run | Unplug first, then the power button; a 2-minute unplug check before the day |
 | Locked playback underruns or the vendor kills the service | That is the trial's question; the plan's stop rule applies |
-| A personal phone's logs or settings are exposed or left changed | Only the probe's own log lines are kept; the `dumpsys audio` file is reduced to two counts and deleted; every changed setting is recorded and restored, Do Not Disturb to its recorded mode; files stay outside the repository |
+| A personal phone's logs or settings are exposed or left changed | Only the probe's own log lines are kept; the `dumpsys audio` file is read by the reader for its line count and the probe's hardening lines, then deleted; every changed setting is recorded and restored, Do Not Disturb to its recorded mode; files stay outside the repository |
 | The wrong APK reaches the phone | Built locally from a clean head; SHA-256 recorded at build and compared before every install |
-| Criteria commands rejected by the reviewer hook | No `)` directly followed by `*` inside `$( )`; temp folders only; each command run on a good fixture and on mutants under sh, bash and zsh |
+| macOS cleans the temp folder before the phone is available | The lead copies the APK to a lasting folder right after the evaluation passes; a lost file needs a new evaluation, never a silent rebuild |
+| The reader passes a run on thin or mistyped evidence | Coverage counts in the window, the export's run ID checked against sample A, every judged value read from a file, and unit cases for killed, restarted, stalled, silent, disturbed and logger-dead runs |
+| Criteria commands rejected by the reviewer hook | No `)` directly followed by `*` inside `$( )`; scratch files only under `.orpus/reports/` (the tester's report path), removed at the end, apart from the one APK folder; each command run on a good fixture and on mutants under sh, bash and zsh |
 
 ## Decision Rationale (WHY)
 

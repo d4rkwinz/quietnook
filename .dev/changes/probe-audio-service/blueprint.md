@@ -11,8 +11,8 @@ An Android library `probe/engine` (the AAR) plays the change 1 `Mixer` on a dedi
 | File | Purpose | Phase |
 |------|---------|-------|
 | `probe/build.gradle.kts` | Root build: Kotlin JVM, AGP library and AGP application plugins declared once with `apply false`, so all modules share one plugin classloader | 1 |
-| `probe/gradle/verification-metadata.xml` | SHA-256 of every downloaded artifact, plugins included, with both `aapt2-9.2.1-15009934-osx.jar` and `aapt2-9.2.1-15009934-linux.jar` | 1 |
-| `probe/engine/build.gradle.kts`, `gradle.lockfile`, `consumer-rules.pro` | Android library, namespace `quietnook.probe.engine`; `api(project(":core"))`, Media3 session and common 1.11.2; unit tests with `-XX:-DoEscapeAnalysis`; strict locking | 1 |
+| `probe/gradle/verification-metadata.xml` | SHA-256 of every downloaded artifact, plugins included, with both `aapt2-9.2.1-15009934-osx.jar` and `aapt2-9.2.1-15009934-linux.jar`; `<verify-metadata>true</verify-metadata>` as Gradle writes it, and no `verify-checksums` element, which Gradle 9.4.1's schema does not have | 1 |
+| `probe/engine/build.gradle.kts`, `gradle.lockfile`, `consumer-rules.pro` | Android library, namespace `quietnook.probe.engine`; `api(project(":core"))`, Media3 session and common 1.11.2; unit tests with `jvmArgs("-XX:-DoEscapeAnalysis", "-XX:TieredStopAtLevel=1")` on one line; strict locking | 1 |
 | `probe/app/build.gradle.kts`, `gradle.lockfile`, `proguard-rules.pro` | Android application, namespace `quietnook.probe.app`, ID `quietnook.internal.probe.nativeshell`; `implementation(project(":engine"))` only; release minified, not debuggable, debug-signed; strict locking | 1 |
 | `probe/engine/src/main/kotlin/quietnook/probe/engine/ProbeAudioConfig.kt` | Declared audio values and the trial preset | 2 |
 | `.../engine/command/Command.kt`, `CommandQueue.kt`, `CommandValidator.kt` | Opcodes; SPSC ring with recorded producer and consumer threads; validation before the ring | 2 |
@@ -31,7 +31,8 @@ An Android library `probe/engine` (the AAR) plays the change 1 `Mixer` on a dedi
 | `probe/scripts/check_apk_manifest.py` | The manifest check CI runs: `apkanalyzer manifest print <apk>`, or `--xml <file>` for a manifest already printed, then the same rules as criterion `apk-manifest-exact`; exit 1 on any difference | 5 |
 | `probe/engine/src/test/kotlin/quietnook/probe/engine/*Test.kt` | 28 tests in 8 files (Testing) | 2 |
 | `.github/workflows/probe-android.yml` | CI job `probe-android` (CI workflow layout) | 5 |
-| `.dev/changes/probe-audio-service/trial_read.py` | Host sampler and result reader for the trial (trial.md, section 4) | 6 |
+| `.dev/changes/probe-audio-service/trial_read.py` | Host sampler and result reader for the trial (trial.md, section 4): reads every judged value from the collected files, prints ten rows and a RUN line, exits 0, 1 or 2 | 6 |
+| `.dev/changes/probe-audio-service/trial_read_test.py` | Standard library `unittest` cases for the reader on in-memory fixtures; loads the reader with `importlib.util.spec_from_file_location`, since `python3 -I` leaves the script folder off `sys.path`; prints `TRIAL READER CASES OK` (criterion `trial-reader-cases`) | 6 |
 
 ### Files to MODIFY
 | File | Modifications | Phase |
@@ -42,11 +43,13 @@ An Android library `probe/engine` (the AAR) plays the change 1 `Mixer` on a dedi
 | `probe/.gitignore` | `local.properties`, which holds a machine path | 1 |
 | `.dev/project.md` | Probe-only Build Commands row for the engine tests and both release builds; stack stays undecided | 6 |
 | `.orpus/protocol/process-contract.md` | Same probe-only gate (owner-review by its own text) | 6 |
-| `.dev/changes/probe-signal-core/plan.md` | Section 2 as in "Plan update", once change 1 has merged; until then the plan belongs to change 1 | 6 |
+| `.dev/changes/probe-signal-core/plan.md`, `.dev/changes/probe-signal-core/blueprint.md` | Section 2 of the plan as in "Plan update", and the one-line chirp correction of change 1's blueprint, once change 1 has merged; until then both files belong to change 1 | 6 |
 
 `probe/core` is not edited.
 
 ## Plan update
+Change 1's blueprint gets one correction (task 6.4, after change 1 merges): change 1's blueprint says chirps are scheduled "from the command side"; replace that with: "Every `Mixer` call, chirp scheduling included, happens on the render thread; other threads send commands through the ring." This matches change 1's own rule that all calls come from one thread.
+
 Section 2 of the plan changes as follows (task 6.4). Row 2 keeps its branch and title. Its contract becomes: "AAR with `AudioTrack` render thread, lock-free command hand-off and its two-thread test, Media3 `MediaSessionService`, instruments, event log and private export; bare platform Activity with plain Views: Play, Stop and one fixed preset". A new row follows the early device check:
 
 | # | Branch | PR title | Contract in one line | Checked where |
@@ -107,7 +110,7 @@ Estimated from the POM graph of Media3 1.11.2 without Compose; task 1.1 confirms
 ## Data Model and Interface Changes
 
 ### Core API used (change 1 blueprint)
-`Mixer(profile)`, `setLevel(slot, level)`, `switchRoom(room)`, `setMuted(muted)`, `render(out, frames)`, read-only `activeBusCount`, `busesStarted`, `framesRendered`; `RoomId.PORCH_STANDIN`. Only the render thread calls them. No chirp is scheduled in this change.
+`Mixer(profile)`, `setLevel(slot, level)`, `switchRoom(room)`, `setMuted(muted)`, `render(out, frames)`, read-only `activeBusCount`, `busesStarted`, `framesRendered`; `RoomId.PORCH_STANDIN`. Every `Mixer` call happens on the render thread: construction at the start of each loop, every setter, `render`, the counters, and chirp scheduling in any later change. Other threads never touch the `Mixer`; they send commands through the command ring, which the render thread drains and applies between blocks. No chirp is scheduled in this change; a later change that adds chirps sends them as commands through the same ring.
 
 ### Declared audio values (`ProbeAudioConfig`)
 Probe values, not product values.
@@ -181,20 +184,20 @@ Media3 1.11.2 shows the media notification and enters the foreground only when t
 - Notification permission denied: the media notification is exempt.
 
 ## Testing
-JVM tests in `probe/engine/src/test/kotlin/quietnook/probe/engine/`, run by `cd probe && ./gradlew :engine:testDebugUnitTest` on JDK 17 with `-XX:-DoEscapeAnalysis` and no `isReturnDefaultValues`. They cover pure Kotlin classes; `AudioTrackSink`, the service and the provider are checked on the emulator and in the rehearsal. The tester runs them on an arm64 Mac, where missing memory barriers show more often than on CI's x86 runner (N4).
+JVM tests in `probe/engine/src/test/kotlin/quietnook/probe/engine/`, run by `cd probe && ./gradlew :engine:testDebugUnitTest` on JDK 17 with `-XX:-DoEscapeAnalysis` and `-XX:TieredStopAtLevel=1` on the test JVM and no `isReturnDefaultValues`. Both flags follow change 1's test JVM, where C2 compilation gave false allocation counts. They cover pure Kotlin classes; `AudioTrackSink`, the service and the provider are checked on the emulator and in the rehearsal. The tester runs them on an arm64 Mac, where missing memory barriers show more often than on CI's x86 runner (N4).
 
 | File | Tests |
 |---|---|
 | `CommandQueueTest.kt` | `twoThreadsDeliverEveryCommandOnceInOrder` (1 000 000 commands, producer retries refused offers, consumer must receive exactly 1 000 000, timeout 60 s), `twoThreadsWithSlowProducer`, `twoThreadsWithSlowConsumer`, `fullQueueRefusesWithoutBlocking`, `secondProducerThreadIsRefused`, `secondConsumerThreadIsRefused`, `drainAllocatesNothing` |
 | `CommandValidationTest.kt` | `invalidLevelSlotOrRoomNeverReachesQueue` |
-| `RenderLoopTest.kt` | `commandsApplyOnlyBetweenBlocks` (the command is offered from inside the fake mixer's `render`), `shortWriteIsCountedAndCompleted`, `writeErrorEndsTheLoopAndIsRecorded`, `steadyStateLoopAllocatesNothing` (10 s with the real core `Mixer`; first asserts the escape-analysis flag) |
+| `RenderLoopTest.kt` | `commandsApplyOnlyBetweenBlocks` (the command is offered from inside the fake mixer's `render`), `shortWriteIsCountedAndCompleted`, `writeErrorEndsTheLoopAndIsRecorded`, `steadyStateLoopAllocatesNothing` (10 s with the real core `Mixer`; first asserts that the test JVM runs with both `-XX:-DoEscapeAnalysis` and `-XX:TieredStopAtLevel=1`) |
 | `RenderSessionTest.kt` | `stopThenPlayKeepsOneLiveLoopAndOneRelease` (a sink that blocks in `write` until `pause`), `playIsRefusedUntilEnded` |
 | `PeriodicSamplerTest.kt` | `underrunDeltaIsRecordedEverySecondOfElapsedTime`, `samplesContinueWhileRenderStalls`, `timestampEveryTenSecondsCountsFailedReads` |
 | `EventRingTest.kt` | `fullRingDropsAndCountsWithoutBlocking`, `recordsArriveInOrderAcrossThreads`, `everyRenderKindRoundTripsAllFields`, `secondProducerThreadIsRefused`, `mainThreadEventsNeverEnterTheRenderRing` |
 | `ExportSchemaTest.kt` | `fieldOutsideAllowlistIsRefused`, `deviceHeaderHoldsOnlyAllowlistedFields`, `simulatedRunExportHasNoPersonalDataPatterns`, `timesAreOffsetsFromRunStart`, `invalidRunIdsAreRefused` |
 | `AudioConfigTest.kt` | `declaredAudioValuesMatchBlueprint` |
 
-The tester also breaks four things in a scratch copy and sees the named test fail (criterion `named-tests-catch-breaks`, N3). Emulator, on the dedicated probe AVD with the APK built for the head: Play, Stop, Play; power off and screen off for 60 s; kill without Stop and read the log; Play refused in the background. Phone: the early device check in [trial.md](trial.md), outside the merge criteria, rehearsed on the AVD first.
+The tester also makes six small breaks, each alone in a scratch copy of the head under `.orpus/reports/mutants/<head12>`, and sees the named test fail (criterion `named-tests-catch-breaks`): the command ring's index published before the record fields, commands applied in the middle of a block, the rest of a short write dropped, an unknown export field accepted, an allocation in the block path (`steadyStateLoopAllocatesNothing`), and Play allowed to start a second loop while the first is stopping (`stopThenPlayKeepsOneLiveLoopAndOneRelease`). The provider's refusal of invalid run IDs is checked on the emulator by `emu-play-stop-lock-kill`. Emulator, on the dedicated probe AVD with the APK built for the head: Play, Stop, Play; power off and screen off for 60 s; kill without Stop and read the log; Play refused in the background. Phone: the early device check in [trial.md](trial.md), outside the merge criteria, rehearsed on the AVD first.
 
 ## APK on the tester's machine only (Owner decision, 2026-12-30)
 
@@ -204,14 +207,15 @@ The tester builds the APK once per head that needs the emulator or the phone, wi
 1. The checkout of the head has no change to a tracked file (`git status --porcelain -uno` prints nothing).
 2. `cd probe && ./gradlew --no-daemon -q :engine:assembleRelease :app:assembleRelease -Pprobe.sourceRevision=<head sha>`.
 3. The checkout still has no change to a tracked file, and the APK's version name is `m0-` plus the first 12 characters of the head SHA.
-4. After the APK checks pass, the APK is copied to `qn-probe-<head sha>/probe.apk` in the temp folder (`$TMPDIR`, else `/tmp`), outside the repository, and its SHA-256 is written beside it in `probe.apk.sha256` and printed for the evaluation.
+4. After the APK checks pass, the APK is copied to `qn-probe-<head sha>/probe.apk` in the temp folder (`$TMPDIR`, else `/tmp`), outside the repository, and its SHA-256 is written beside it in `probe.apk.sha256` and printed for the evaluation. That folder is the one write outside `.orpus/reports/` the contract allows; the evaluation does not remove it and records its path and SHA-256.
+5. Right after the evaluation passes, the lead copies both files to a lasting folder outside the repository and runs `shasum -a 256 -c probe.apk.sha256` there, because macOS may clean the temp folder before the phone is available. If both copies are lost, a new build of the same head is a new file and needs a new evaluation of the APK criteria before the phone uses it (trial.md, section 1).
 
 Every other APK criterion (`apk-manifest-exact`, `emu-play-stop-lock-kill`, `emu-play-refused-in-background`), the AVD rehearsal and the phone read that one file. Each refuses it unless it lies in the folder named after the head being evaluated, still matches its recorded SHA-256, and carries the version name of that head. A file rebuilt later, replaced, or built for another head is refused. The phone install compares the SHA-256 with the value in the evaluation before `adb install` (trial.md, sections 1 and 3.3).
 
 The tester's APK is not the same file as the APK CI builds: each machine signs with its own debug key and the build is not shown to be reproducible, so no criterion compares their hashes.
 
 ## CI workflow layout
-`.github/workflows/probe-android.yml`, read by criterion `ci-workflow-shape`. Trigger `pull_request` with `paths` `probe/**` and `.github/workflows/probe-android.yml`; no `push`, no `pull_request_target`. `permissions: contents: read`, nothing else. Job key `probe-android:` at two spaces, `runs-on: ubuntu-latest`, `timeout-minutes: 45`. No `if:`, no `continue-on-error:`, no `shell:`, no `|| true`, no `|| :`, no `set +e`, no `secrets.`, and no publishing step of any kind: no upload, release, `gh` command, deploy, pages, `curl`, `wget` or push, and no write permission. Exactly three `uses:` steps and three `run:` steps, in this order:
+`.github/workflows/probe-android.yml`, read by criterion `ci-workflow-shape`. Trigger `pull_request` with `paths` `probe/**` and `.github/workflows/probe-android.yml`, with `on:` written as a map (`on:` on its own line, `pull_request:` under it); no `push`, no `pull_request_target`. Steps have no `name:` keys: each starts with `- uses:` or `- run:`. The Gradle line filters and excludes no test (no `-x`, `--tests`, `-Dtest` or `--exclude-task`). `permissions: contents: read`, nothing else. Job key `probe-android:` at two spaces, `runs-on: ubuntu-latest`, `timeout-minutes: 45`. No `if:`, no `continue-on-error:`, no `shell:`, no `|| true`, no `|| :`, no `set +e`, no `secrets.`, and no publishing step of any kind: no upload, release, `gh` command, deploy, pages, `curl`, `wget` or push, and no write permission. Exactly three `uses:` steps and three `run:` steps, in this order:
 1. `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` with `ref: ${{ github.event.pull_request.head.sha }}` and `persist-credentials: false`.
 2. `gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb`.
 3. `actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880` with `distribution: temurin`, `java-version: '17'`.
@@ -225,7 +229,7 @@ Signing: the release build type uses `signingConfigs.getByName("debug")`. AGP cr
 
 ### Phase 1: Toolchain
 **Tasks**:
-- [ ] 1.1 Root build, settings, catalog, properties, `.gitignore`, engine and app build files, lockfiles, verification metadata with both aapt2 jars
+- [ ] 1.1 Root build, settings, catalog, properties, `.gitignore`, engine and app build files, lockfiles, verification metadata with both aapt2 jars and `verify-metadata` true
 
 **Completion Criteria**: `versions-pinned`, `lock-and-verification-refuse-drift` pass; `:app:assembleRelease` builds; the merged manifest matches the Manifest tables. If the build does not configure, R8 runs out of memory, the Kotlin library is not 2.2.x or the merged manifest differs, stop and report to the lead.
 
@@ -263,17 +267,17 @@ Signing: the release build type uses `signingConfigs.getByName("debug")`. AGP cr
 ### Phase 6: Emulator, trial, docs
 **Tasks**:
 - [ ] 6.1 Emulator criteria on the probe AVD
-- [ ] 6.2 `trial_read.py` and the rehearsal of trial.md on the AVD
+- [ ] 6.2 `trial_read.py`, `trial_read_test.py` and the rehearsal of trial.md on the AVD
 - [ ] 6.3 Probe-only commands in `.dev/project.md` and the process contract; privacy and media checks
 - [ ] 6.4 Plan section 2 update, after change 1 merges
 
-**Completion Criteria**: `emu-play-stop-lock-kill`, `emu-play-refused-in-background`, `trial-rehearsed-on-avd`, `no-media-or-personal-data`.
+**Completion Criteria**: `emu-play-stop-lock-kill`, `emu-play-refused-in-background`, `trial-reader-cases`, `trial-rehearsed-on-avd`, `no-media-or-personal-data`, `process-gates`.
 
 ## Risks and Mitigations
 | Risk | Mitigation |
 |------|------------|
 | Change 1's `Mixer` API moves | Use only change 1's blueprint API, behind `MixTarget`; the criteria require change 1 on main |
-| Editing change 1's settings and catalog makes change 1's `no-android-dependency` check fail here | That check belongs to change 1's contract; this contract checks that `probe/core` is unchanged and free of Android (Q11) |
+| Editing change 1's settings and catalog makes change 1's `no-android-dependency` check fail here | That check belongs to change 1's contract (lead decision, 2026-12-30); this contract checks that `probe/core` is unchanged and free of Android |
 | The unexported service breaks Media3 | The emulator criteria play, stop and play through it; if they fail, a new rev exports it with the one action (Q3) |
 | Android 17 silences the app without an exception | The trial fails on an `AudioHardening` entry, on missing frames, or when the Owner does not hear it after the run |
 | Underruns or a killed process when locked | That is the trial's question; the plan's stop rule applies |
@@ -281,7 +285,9 @@ Signing: the release build type uses `signingConfigs.getByName("debug")`. AGP cr
 | Commands missing on an older phone | Every command in trial.md has an on-screen fallback |
 | A personal phone's logs or settings are exposed or left changed | Only the probe's own log lines are collected; every changed setting is recorded and restored, Do Not Disturb to its recorded mode; files stay outside the repository |
 | R8 exceeds the 1 GB heap | Stop and report; R8 stays on |
-| Criteria rejected by the reviewer hook | No `)` directly followed by `*`; temp folders only; every command run on a good fixture and on mutants under sh, bash and zsh |
+| Criteria rejected by the reviewer hook | No `)` directly followed by `*`; every scratch file under `.orpus/reports/` (git-ignored, the tester's report path), removed at the end, except the one APK folder; every command run on a good fixture and on mutants under sh, bash and zsh |
+| The temp folder loses the APK before the phone run | The lead copies it to a lasting folder right after the evaluation passes and checks its hash there and again before install; a lost file needs a new evaluation |
+| The reader passes a run on thin or wrong evidence | Coverage counts, the run ID cross-check, values read from files rather than typed, and the reader's unit cases (`trial-reader-cases`) |
 
 ## Open Questions
 See [proposal](proposal.md), Open Questions.
