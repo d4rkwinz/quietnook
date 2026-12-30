@@ -1,6 +1,6 @@
 # Tasks: probe-signal-core
 
-## Progress: [10/11]
+## Progress: [11/11]
 
 ## 1. Toolchain
 
@@ -60,7 +60,7 @@
 
 ## 5. CI and docs
 
-- [ ] 5.1 Add `.github/workflows/probe-core.yml` in the blueprint layout ("CI workflow layout"). · Check: criterion `ci-workflow-shape` exits 0, and the job succeeds on the PR head.
+- [x] 5.1 Add `.github/workflows/probe-core.yml` in the blueprint layout ("CI workflow layout"). · Check: criterion `ci-workflow-shape` exits 0, and the job succeeds on the PR head.
   - Job `probe-core` runs on `pull_request` with `paths` `probe/**` and `.github/workflows/probe-core.yml`, and with `permissions: contents: read`.
   - Steps, each one `- uses:` or `- run:` line, in this order: `actions/checkout@v4` with `persist-credentials: false`; `gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` (v6.5.0); `actions/setup-java@v4` with `distribution: temurin` and `java-version: '17'`; `run: cd probe && ./gradlew :core:test`.
   - No `if:`, no `continue-on-error:` and no write permission.
@@ -71,7 +71,7 @@
 
 ## Notes
 
-- 24 tests in total, in 8 files. Criterion `core-tests-pass` requires at least 24 testcases, none skipped, failed or errored, and finds each of the 24 names in its class's result file.
+- 24 named tests, in 8 files. Criterion `core-tests-pass` requires at least 24 testcases, none skipped, failed or errored, and finds each of the 24 names in its class's result file. The review round added five more (29 in total): `profilesBeyondTheLevelBudgetAreRefused`, `muteRampIsLinearAndUnmuteMidRampStaysWithinMix`, `switchAfterAWaitingRoomStartedCutsAtOnce`, `reusedBusSoundsLikeANewOne` and `blockSizeDoesNotChangeOutput`.
 - Offline render tests are engineering evidence for the core only. They never count for QN-01, QN-02 or any M0 threshold ([plan.md](plan.md), section 5).
 - The gap finder moved to the trial kit (plan change 6), where it is tested on noise-filled gaps.
 - The acceptance criteria are in [criteria.json](criteria.json).
@@ -90,7 +90,7 @@
 
 ## Notes from the coding part (dev)
 
-- 5.1 stays open in this file: criterion `ci-workflow-shape` passes, and the other half of its check, the `probe-core` job on the PR head, can only run after the push. Its result is reported with the PR.
+- 5.1: criterion `ci-workflow-shape` passes, and the `probe-core` job passed on the first PR head (9dc6f02). The job now has `timeout-minutes: 15`.
 - Gradle 9.4.1 needs no explicit `junit-platform-launcher`: the Kotlin plugin adds 1.10.1 to `testRuntimeOnly`, and it is in the lockfile.
-- Allocation checks and the JIT: on HotSpot, each change of a method from C1 to C2 code allocates a few small objects on the calling thread. In a fresh JVM, the 10 s span after 1 s of warm-up allocated 1 216 bytes, all at such tier changes (0 bytes with `-Xint` or C1 only), and one stored run of `core-tests-pass` failed with 816 bytes. `warmUpJit` in `TestSignals.kt` drives the methods through the tiers on spare mixers first. The mixer under test still gets 1 s of warm-up, and the bound is unchanged. Since then, three stored runs have measured 0 bytes.
+- Allocation checks and the JIT: with the default tiers, the allocation tests failed intermittently on unchanged code (1 216 bytes in a fresh JVM; 816 bytes in one stored run; about 5 % of fresh-JVM runs with the earlier JIT warm-up). The reviewer traced the bytes to HotSpot's C2 path: when it queues a C2 compile, the calling thread resolves the string constants of the class. The test JVM now runs C1 only (`-XX:TieredStopAtLevel=1`) beside `-XX:-DoEscapeAnalysis`, both asserted by `steadyStateRenderAllocatesNothing`; the JIT warm-up is gone. C1 has no escape analysis, so every allocation in the code is still counted. Measured after the change: 0 bytes in 60 of 60 fresh JVMs of the steady-state test and 20 of 20 of the pool-full test; one `FloatArray(1)` per render call still fails both.
 - The change is not archived before the PR. Criterion `no-personal-data` excludes its own pattern file by the path `.dev/changes/probe-signal-core/criteria.json`; after an archive that file would sit under `.dev/archive/` and the criterion would match its own patterns.

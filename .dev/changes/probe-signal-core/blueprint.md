@@ -13,13 +13,13 @@ A JVM-only Kotlin module `probe/core` renders the probe's generated test sound b
 | `probe/gradle/wrapper/gradle-wrapper.properties`, `gradle-wrapper.jar`, `probe/gradlew`, `probe/gradlew.bat` | Gradle 9.4.1, `distributionSha256Sum` pinned; the jar equals the published 9.4.1 wrapper checksum `55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c` | 1 |
 | `probe/gradle.properties` | `org.gradle.jvmargs=-Xmx1g`, `org.gradle.workers.max=2`, no machine paths | 1 |
 | `probe/.gitignore` | `build/`, `.gradle/`, `.kotlin/`, so build output never shows as untracked | 1 |
-| `probe/core/build.gradle.kts` | `jvmToolchain(17)`, JUnit Platform, `allWarningsAsErrors` (Kotlin compiler only), `jvmArgs("-XX:-DoEscapeAnalysis")` for tests, `LockMode.STRICT`; no `ignoreFailures`, test exclusion or disabled test task | 1 |
+| `probe/core/build.gradle.kts` | `jvmToolchain(17)`, JUnit Platform, `allWarningsAsErrors` (Kotlin compiler only), `jvmArgs("-XX:-DoEscapeAnalysis", "-XX:TieredStopAtLevel=1")` for tests (escape analysis off, C1 only), `LockMode.STRICT`; no `ignoreFailures`, test exclusion or disabled test task | 1 |
 | `probe/core/gradle.lockfile` | Locked dependencies | 1 |
 | `probe/core/src/main/kotlin/quietnook/probe/core/ProbeProfile.kt` | Every declared value, `bedEnabled` | 2 |
 | `.../core/signal/Generator.kt`, `Sine.kt`, `PinkNoise.kt`, `SyncChirp.kt` | Generators bounded to [-1, 1] | 2 |
 | `.../core/mix/Slot.kt`, `Bus.kt`, `RoomSet.kt`, `Mixer.kt` | Five-slot bus, rooms, switch, pool, mute, ceiling | 3 |
 | `.../core/analysis/Levels.kt`, `Goertzel.kt` | Peak, RMS, band level, digital silence | 4 |
-| `probe/core/src/test/kotlin/quietnook/probe/core/*Test.kt` | 24 tests in 8 files, listed in tasks.md | 2–4 |
+| `probe/core/src/test/kotlin/quietnook/probe/core/*Test.kt` | 29 tests in 8 files, plus the helper file `TestSignals.kt`; the 24 named in tasks.md are the contract's | 2–4 |
 | `.github/workflows/probe-core.yml` | CI job `probe-core` | 5 |
 
 ### Files to MODIFY
@@ -36,6 +36,8 @@ None outside the module. Public Kotlin API of `quietnook.probe.core`, used by pl
 - `busesStarted` counts every bus start, the first one included. Mute and unmute start no bus, so `busesStarted` shows that the same buses play after unmute.
 - All calls come from one thread. Change 1 defines no cross-thread hand-off; plan change 2 adds a lock-free hand-off and its two-thread test.
 - `RoomId` = `PORCH_STANDIN`, `CAFE_STANDIN` (stand-ins, not the product rooms).
+- `Slot`, `Bus` and `RoomSet` are `internal`: the tests reach them inside the module; plan change 2 uses `Mixer` only.
+- `ProbeProfile` refuses values outside the level budget: five slots at the slot maximum plus the chirp must stay at or below the peak ceiling. The mixer has no limiter; this budget is what keeps the peak under the ceiling.
 - `analysis`: `peakDbfs`, `rmsWindows`, `goertzelDb(samples, frequencyHz, sampleRate)`, `isDigitalSilence`.
 - Output is mono 32-bit float at `ProbeProfile.sampleRate`; channel layout belongs to plan change 2.
 
@@ -62,17 +64,17 @@ Test `ProbeProfileTest.declaredValuesMatchBlueprint` checks every value of this 
 
 ## Errors and Edge Cases
 - Level outside 0–100 or slot outside 0–4: `IllegalArgumentException` at the call, never inside `render`; the mix is unchanged.
-- Switch while every pooled bus is fading: the oldest fade is cut with a 20 ms ramp, the incoming room starts on the spare bus, further requests before a bus frees are replaced by the latest one; counted in `cutFades`. The room of the last request is the room heard.
+- Switch while every pooled bus is fading: the oldest fade is cut with a 20 ms ramp, the incoming room starts on the spare bus, further requests before a bus frees are replaced by the latest one; counted in `cutFades`. When all five buses play and none is being cut (a waiting room has just started on a freed bus), the next request cuts the oldest fade at once and starts when that bus frees, within the 20 ms ramp plus one block. A cut never lengthens a fade that has less than 20 ms left. The room of the last request is the room heard.
 - Switch to the active room: no new bus, no fade.
 - Overlapping fades: linear envelopes, sum kept at or below 1 every sample, so the ceiling holds. A retiring bus ends at a gain of exactly 0.0 and an incoming bus at exactly 1.0, so the sample-identical comparisons hold.
 - A bus taken from the pool resets its generators, seeded noise included, at its start frame, so a reused bus sounds like a new one.
-- Chirp scheduled before the rendered frames or overlapping a chirp already scheduled: `IllegalArgumentException`; both cases are asserted in `chirpInThePastIsRejected`. The mute gate applies to the chirp; trials put chirps before and after a muted run, never inside it.
+- Chirp scheduled before the rendered frames or overlapping a chirp already scheduled: `IllegalArgumentException`; both cases are asserted in `chirpInThePastIsRejected`. At most eight chirps wait at once (scheduled and not yet finished); a ninth is refused with `IllegalStateException`, also asserted there. Plan change 2 must schedule chirps from the command side, never let the throw reach the audio thread, and schedule each chirp shortly before it plays (a 60-minute run has 13). The mute gate applies to the chirp; trials put chirps before and after a muted run, never inside it.
 - Pink noise beyond full scale: clamped at the generator; tested.
 - Silence is numeric: a sample is silent when `sample == 0.0f`, so `-0.0f` counts as silence, in the mute tests and in `isDigitalSilence`.
 - Tone isolation and the −90 dBFS check run with `bedEnabled` false; with the bed on, retirement is compared to a reference render.
 
 ## Testing
-JUnit Platform through `kotlin-test`, run by `cd probe && ./gradlew :core:test` on JDK 17, test JVM with `-XX:-DoEscapeAnalysis`; `steadyStateRenderAllocatesNothing` first asserts that the runtime's input arguments contain that flag. The 24 tests are named in tasks.md, and criterion `core-tests-pass` checks each name.
+JUnit Platform through `kotlin-test`, run by `cd probe && ./gradlew :core:test` on JDK 17, test JVM with `-XX:-DoEscapeAnalysis` and `-XX:TieredStopAtLevel=1`; `steadyStateRenderAllocatesNothing` first asserts that the runtime's input arguments contain both flags. Escape analysis off keeps every allocation the code makes; C1 only keeps out the allocations HotSpot makes on the calling thread when it switches a class to C2 code, which made the allocation tests fail intermittently on unchanged code. The 24 tests are named in tasks.md, and criterion `core-tests-pass` checks each name.
 
 Level conventions, shared by every test: a full-scale sine reads 0 dBFS peak and −3.01 dBFS RMS, and its Goertzel level at its own frequency is 0 dBFS (amplitude-calibrated). Goertzel windows are rectangular, a whole multiple of 4 800 samples and at least 48 000 (1 s). Every tone is a multiple of 10 Hz, so such a window has no leakage between tones.
 
@@ -128,6 +130,7 @@ Every check renders offline. Results are engineering evidence for the core only 
 |------|------------|
 | Kotlin's own table lists KGP 2.2.10 up to Gradle 8.14, while AGP 9.2 documents it on Gradle 9.4.1 | Expect possible Gradle deprecation warnings; `allWarningsAsErrors` covers Kotlin compiler warnings only. On a build failure, stop and report to the lead |
 | The tester runs the PR's `gradle-wrapper.jar` | Criterion `wrapper-pinned` checks the jar against the published checksum and runs before any criterion that runs `gradlew` |
+| The plugin classpath is not locked | `lockAllConfigurations()` locks the module's own configurations, not the build script classpath that holds the Kotlin Gradle plugin, so `probe/core/gradle.lockfile` does not pin the plugin's own dependencies here. The plugin version is pinned in the catalog; plan change 2 adds Gradle dependency verification metadata, which also covers the plugin classpath |
 | A failing test hidden by build settings | `toolchain-pinned` refuses `ignoreFailures`, test exclusions and a disabled test task; `core-tests-pass` reads the XML results for failures, errors, skips and each test name |
 | Desktop JVM removes allocations that Android keeps | Escape analysis off in tests, asserted by the allocation test; allocations measured again on the phone in the early device check |
 | Offline results read as device evidence | Header comment in each test file, checked by a criterion, and a line in the PR body |
