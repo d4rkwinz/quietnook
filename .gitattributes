@@ -1,1 +1,4 @@
 /.github/pr-naming/* text eol=lf
+/probe/gradlew text eol=lf
+/probe/gradlew.bat text eol=crlf
+*.jar binary
