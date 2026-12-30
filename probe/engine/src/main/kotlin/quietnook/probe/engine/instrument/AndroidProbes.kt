@@ -12,7 +12,6 @@ import android.media.AudioTrack
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Debug
-import androidx.core.content.ContextCompat
 
 /**
  * The Android readings behind [SampleSource], read on the logger thread. The live track comes
@@ -59,7 +58,7 @@ class AndroidProbes(
 
     override fun device(out: LongArray) {
         val sticky = runCatching {
-            ContextCompat.registerReceiver(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            registerNotExported(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull()
         if (sticky != null) {
             val level = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)

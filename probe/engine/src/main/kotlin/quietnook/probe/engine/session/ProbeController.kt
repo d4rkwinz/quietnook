@@ -13,7 +13,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
-import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -28,6 +27,7 @@ import quietnook.probe.engine.instrument.EventKind
 import quietnook.probe.engine.instrument.ExitReasons
 import quietnook.probe.engine.instrument.LoggerThread
 import quietnook.probe.engine.instrument.MainEventQueue
+import quietnook.probe.engine.instrument.registerNotExported
 import quietnook.probe.engine.render.AudioTrackSink
 import quietnook.probe.engine.render.CoreMixTarget
 import quietnook.probe.engine.render.LoopEnd
@@ -70,7 +70,7 @@ class ProbeController private constructor(private val app: Context) {
     private var lastServiceType = -2L
     private var receiversRegistered = false
 
-    val session = RenderSession(
+    val session: RenderSession = RenderSession(
         newTarget = { CoreMixTarget(Mixer(ProbeAudioConfig.profile)) },
         newSink = { AudioTrackSink(onRoute = ::routeChanged, routeHandler = main) },
         post = { main.post(it) },
@@ -81,13 +81,13 @@ class ProbeController private constructor(private val app: Context) {
         startThread = RenderThread::start,
     )
 
-    val player = ProbePlayer(
+    val player: ProbePlayer = ProbePlayer(
         title = app.applicationInfo.loadLabel(app.packageManager).toString(),
         onPlay = { play(0) },
         onStop = { stop(0) },
     )
 
-    private val probes = AndroidProbes(
+    private val probes: AndroidProbes = AndroidProbes(
         context = app,
         track = { (session.liveSink as? AudioTrackSink)?.track },
         service = { service },
@@ -95,7 +95,7 @@ class ProbeController private constructor(private val app: Context) {
         monoStartNs = monoStartNs,
     )
 
-    val logger = LoggerThread(
+    val logger: LoggerThread = LoggerThread(
         file = File(File(app.filesDir, RUN_DIR), "$runId.jsonl"),
         runId = runId,
         runStartNs = runStartNs,
@@ -209,7 +209,7 @@ class ProbeController private constructor(private val app: Context) {
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
             }
-            ContextCompat.registerReceiver(app, screenAndPower, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            registerNotExported(app, screenAndPower, filter)
             receiversRegistered = true
         }
         recordScreen()
