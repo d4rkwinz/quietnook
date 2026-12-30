@@ -259,6 +259,8 @@ Leave out `--dumpsys-audio` below SDK 37. Write the Owner's answers as `--heard-
 
 The reader prints one line per result below, with its value and Pass, Fail or Can't check yet, then an eleventh line `RUN: Pass`, `RUN: Fail` or `RUN: Can't check yet`, and exits 0, 1 or 2 to match. A person reads these 11 lines, not the export.
 
+Output form: each row line is the row name with a colon, the result, then the value, for example `Window:       Pass             W1-W0 3700.0 s (minimum 3600 s), 3690 state samples, 0 unlocked` or `Hardening:    Pass             n/a (SDK 36)`. When the export cannot be used, one line comes before the rows: `export is of another run`, `export is missing or not readable`, or `sample A is missing: the export's run cannot be checked`. A usage error, including a refused `--min-window`, prints its reason on standard error and exits 3 with no rows and no RUN line. The AVD rehearsal (section 5) records the reader's real lines.
+
 | Result | Pass | Fail | Can't check yet |
 |---|---|---|---|
 | Window | W1 − W0 ≥ the minimum window, and every `state_sample` of the window has `locked=1` | No coverage while sample B has A's run ID and PID | Shorter window, a sample with `locked=0`, no `power` record P, no W0 or no W1 |
