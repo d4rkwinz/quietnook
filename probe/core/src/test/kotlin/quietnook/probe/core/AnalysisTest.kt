@@ -11,6 +11,7 @@ import quietnook.probe.core.analysis.rmsWindows
 import quietnook.probe.core.signal.Sine
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -52,5 +53,9 @@ class AnalysisTest {
         zeros[2_345] = Float.MIN_VALUE
         assertFalse(isDigitalSilence(zeros))
         assertTrue(isDigitalSilence(zeros, 0, 2_345), "the range before the sample is silent")
+
+        // An empty range proves nothing, so it is refused rather than read as silent.
+        assertFailsWith<IllegalArgumentException> { isDigitalSilence(zeros, 10, 10) }
+        assertFailsWith<IllegalArgumentException> { peakDbfs(zeros, 10, 10) }
     }
 }

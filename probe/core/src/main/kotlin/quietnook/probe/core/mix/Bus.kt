@@ -7,7 +7,7 @@ import quietnook.probe.core.RoomId
  * Five slots playing one room stand-in. [render] writes the slot sum without any fade;
  * the mixer applies the bus envelope. All buffers are made at construction.
  */
-class Bus(private val profile: ProbeProfile) {
+internal class Bus(private val profile: ProbeProfile) {
     private val porch = RoomSet(profile, RoomId.PORCH_STANDIN)
     private val cafe = RoomSet(profile, RoomId.CAFE_STANDIN)
     private val slots: Array<Slot> = Array(ProbeProfile.SLOTS) { Slot(profile, it) }
@@ -77,4 +77,7 @@ class Bus(private val profile: ProbeProfile) {
     }
 
     internal val fadeDone: Boolean get() = fadeK >= fadeLen
+
+    /** Samples left until the envelope reaches its target. */
+    internal val fadeRemaining: Int get() = maxOf(0, fadeLen - fadeK)
 }

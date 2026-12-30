@@ -13,11 +13,11 @@ class RenderAllocationTest {
 
     @Test
     fun steadyStateRenderAllocatesNothing() {
+        // Escape analysis off, so the JIT cannot remove an allocation the code makes; C1 only,
+        // because the switch to C2 code allocates on the calling thread by itself.
         val args = ManagementFactory.getRuntimeMXBean().inputArguments
         assertTrue("-XX:-DoEscapeAnalysis" in args, "the test JVM must run without escape analysis: $args")
-
-        // The JIT tiers settle on spare mixers first; see warmUpJit.
-        warmUpJit(profile)
+        assertTrue("-XX:TieredStopAtLevel=1" in args, "the test JVM must run with C1 only: $args")
 
         val mixer = Mixer(profile)
         val buf = FloatArray(profile.blockFrames)

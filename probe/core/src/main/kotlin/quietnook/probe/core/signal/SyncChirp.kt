@@ -27,8 +27,10 @@ class SyncChirp(profile: ProbeProfile) {
 
 /**
  * Chirps scheduled at absolute frames and added into a rendered signal. A chirp in the
- * past, or one that overlaps a chirp already scheduled, is refused. Holds at most
- * [capacity] chirps; nothing is allocated after construction.
+ * past, or one that overlaps a chirp already scheduled, is refused with
+ * IllegalArgumentException. At most [capacity] chirps (eight by default) wait at once,
+ * scheduled and not yet finished; one more is refused with IllegalStateException.
+ * Nothing is allocated after construction.
  */
 class ChirpTrack(profile: ProbeProfile, private val capacity: Int = 8) {
     private val chirp = SyncChirp(profile)

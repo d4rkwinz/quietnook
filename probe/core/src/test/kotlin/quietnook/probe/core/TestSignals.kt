@@ -25,7 +25,7 @@ fun renderFrames(mixer: Mixer, frames: Int, block: Int = 480): FloatArray {
 }
 
 /** Renders [frames] frames of a lone [bus] in blocks of [block], without any fade. */
-fun renderBus(bus: Bus, frames: Int, block: Int = 480): FloatArray {
+internal fun renderBus(bus: Bus, frames: Int, block: Int = 480): FloatArray {
     val out = FloatArray(frames)
     var done = 0
     while (done < frames) {
@@ -45,31 +45,6 @@ private val threadBean =
 
 /** Bytes the current thread has allocated so far (HotSpot per-thread counter). */
 fun allocatedBytes(): Long = threadBean.currentThreadAllocatedBytes
-
-/**
- * Drives the mixer's command and render methods through the HotSpot JIT tiers on spare
- * mixers, bed on and off, then waits for the compile queue. A tier change (C1 code replaced
- * by C2 code) allocates a few small objects on the calling thread, so it must not fall inside
- * a measured span. The mixer under test is not touched: it gets its own warm-up afterwards.
- *
- * Measured before this helper, in fresh JVMs with -XX:-DoEscapeAnalysis: the 10 s span after
- * 1 s of warm-up allocated 1 216 bytes, all at C2 tier changes; with -Xint or C1 only, 0 bytes.
- */
-fun warmUpJit(profile: ProbeProfile, iterations: Int = 30_000, settleMs: Long = 300) {
-    for (p in listOf(profile, profile.copy(bedEnabled = !profile.bedEnabled))) {
-        val m = Mixer(p)
-        val buf = FloatArray(p.blockFrames)
-        for (i in 0 until iterations / 2) {
-            m.setLevel(i % ProbeProfile.SLOTS, (i * 7) % (ProbeProfile.MAX_LEVEL + 1))
-            m.switchRoom(if (i % 2 == 0) RoomId.CAFE_STANDIN else RoomId.PORCH_STANDIN)
-            m.setMuted(i % 3 == 0)
-            if (i % 4 == 0) m.render(buf, buf.size)
-            if (i % 200 == 0) m.scheduleChirp(m.framesRendered + buf.size)
-            check(m.activeBusCount >= 1 && m.cutFades >= 0 && m.busesStarted >= 1)
-        }
-    }
-    Thread.sleep(settleMs)
-}
 
 /** The cost in bytes of reading [allocatedBytes] twice, measured, the largest of a few tries. */
 fun allocationReadCost(): Long {

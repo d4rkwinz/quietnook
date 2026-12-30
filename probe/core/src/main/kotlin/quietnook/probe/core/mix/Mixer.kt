@@ -60,8 +60,9 @@ class Mixer(private val profile: ProbeProfile) {
 
     /**
      * Switches to [room]. Selecting the room already chosen does nothing. With every pooled
-     * bus fading, the oldest fade is cut and the room starts on the spare; while no bus is
-     * free, the latest request waits and replaces earlier ones.
+     * bus fading, the oldest fade is cut and the room starts on the spare. When all buses
+     * play, the room waits for the next free bus and replaces any earlier waiting request;
+     * if no fade is being cut, the oldest one is cut now, so the wait is at most the cut.
      */
     fun switchRoom(room: RoomId) {
         if (room == (pendingRoom ?: latestRoom)) return
@@ -76,6 +77,7 @@ class Mixer(private val profile: ProbeProfile) {
             startBus(room)
         } else {
             pendingRoom = room
+            if (!cutInProgress()) cutOldestFade()
         }
     }
 
@@ -87,7 +89,14 @@ class Mixer(private val profile: ProbeProfile) {
         muteRemaining = profile.muteRampFrames
     }
 
-    /** Schedules a sync chirp at the absolute frame [atFrame]; it passes through the mute gate. */
+    /**
+     * Schedules a sync chirp at the absolute frame [atFrame]; it passes through the mute gate.
+     * At most eight chirps can wait at once (scheduled and not yet finished).
+     *
+     * @throws IllegalArgumentException if [atFrame] is before [framesRendered] or the chirp
+     *   overlaps a chirp already scheduled.
+     * @throws IllegalStateException if eight chirps are already waiting.
+     */
     fun scheduleChirp(atFrame: Long) = chirps.schedule(atFrame)
 
     /** Renders [frames] samples into [out] from index 0. */
@@ -155,7 +164,10 @@ class Mixer(private val profile: ProbeProfile) {
         return bus
     }
 
-    /** Cuts the oldest retiring fade with the mute-ramp time. False when every retiring bus is already cut. */
+    /**
+     * Cuts the oldest retiring fade to the mute-ramp time, or keeps its own end when that is
+     * sooner. False when every retiring bus is already cut.
+     */
     private fun cutOldestFade(): Boolean {
         var oldest: Bus? = null
         for (b in buses) {
@@ -163,9 +175,14 @@ class Mixer(private val profile: ProbeProfile) {
         }
         if (oldest == null) return false
         oldest.cut = true
-        oldest.fadeEnvelope(0.0, profile.muteRampFrames)
+        oldest.fadeEnvelope(0.0, minOf(profile.muteRampFrames, oldest.fadeRemaining))
         cutFades++
         return true
+    }
+
+    private fun cutInProgress(): Boolean {
+        for (b in buses) if (b.active && b.cut) return true
+        return false
     }
 
     private fun retireFinished() {

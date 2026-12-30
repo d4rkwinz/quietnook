@@ -6,6 +6,7 @@ package quietnook.probe.core
 import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ProbeProfileTest {
@@ -25,6 +26,8 @@ class ProbeProfileTest {
         assertEquals(0.0, p.levelToGain(0))
         assertEquals(p.slotMaxGain * 10.0.pow(-60.0 / 20.0), p.levelToGain(1), 1e-15)
         assertEquals(p.slotMaxGain, p.levelToGain(100), 1e-15)
+        // The middle of the curve: level 50 is -60 + 49 * 60 / 99 = -30.303 dB of the slot maximum.
+        assertEquals(p.slotMaxGain * 10.0.pow(-30.303030303030305 / 20.0), p.levelToGain(50), 1e-15)
 
         // Slot maximum, and slot index 0 (product slot 1) holding bed and tone at half each.
         assertEquals(5, ProbeProfile.SLOTS)
@@ -62,5 +65,17 @@ class ProbeProfileTest {
         // Peak ceiling.
         assertEquals(-1.0, p.peakCeilingDbfs)
         assertEquals(0.8913, p.peakCeiling, 1e-4)
+    }
+
+    @Test
+    fun profilesBeyondTheLevelBudgetAreRefused() {
+        // Five slots at the slot maximum plus the chirp must stay at or below the ceiling.
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(slotMaxDbfs = -10.0) }
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(chirpDbfs = -3.0) }
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(levelTopDb = 1.0) }
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(muteRampMs = 2_001) }
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(slotZeroBedShare = -0.1) }
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(slotZeroToneShare = -0.1) }
+        ProbeProfile(muteRampMs = 2_000)
     }
 }

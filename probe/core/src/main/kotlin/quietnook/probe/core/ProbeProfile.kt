@@ -37,7 +37,14 @@ data class ProbeProfile(
         require(porchTonesHz.size == SLOTS && cafeTonesHz.size == SLOTS) { "each room has $SLOTS tones" }
         require(poolBuses >= 1 && spareBuses >= 1) { "the pool needs a bus and a spare" }
         require(smoothingMs > 0 && retirementMs > 0 && muteRampMs > 0 && chirpMs > 0) { "durations must be positive" }
+        require(slotZeroBedShare >= 0.0 && slotZeroToneShare >= 0.0) { "slot index 0 shares must not be negative" }
         require(slotZeroBedShare + slotZeroToneShare <= 1.0) { "slot index 0 must stay within the slot maximum" }
+        require(levelTopDb <= 0.0) { "level 100 must not exceed the slot maximum" }
+        require(muteRampMs <= retirementMs) { "a cut fade must not outlast the retirement interval" }
+        // The mixer has no limiter: the level budget alone keeps the peak at or below the ceiling.
+        require(SLOTS * slotMaxGain + chirpGain <= peakCeiling) {
+            "five slots at the slot maximum plus the chirp must stay at or below the peak ceiling"
+        }
     }
 
     val smoothingFrames: Int get() = framesOf(smoothingMs)

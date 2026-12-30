@@ -3,6 +3,9 @@ package quietnook.probe.core.signal
 /**
  * Seeded pink noise: white noise from a xorshift64* generator, shaped by Paul Kellet's
  * refined pink filter, scaled and clamped to [-1, 1]. The same seed gives the same samples.
+ *
+ * Filter source: Paul Kellet's "refined" method, as published in Robin Whittle,
+ * "DSP generation of Pink (1/f) Noise", https://www.firstpr.com.au/dsp/pink-noise/
  */
 class PinkNoise(
     private val seed: Long,

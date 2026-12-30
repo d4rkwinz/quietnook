@@ -7,6 +7,7 @@ import quietnook.probe.core.analysis.goertzelDb
 import quietnook.probe.core.analysis.isDigitalSilence
 import quietnook.probe.core.mix.Bus
 import quietnook.probe.core.mix.Mixer
+import quietnook.probe.core.signal.PinkNoise
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -31,6 +32,17 @@ class SlotBusTest {
         renderFrames(mixer, settle)
         assertTrue(isDigitalSilence(renderFrames(mixer, 48_000)), "back at level 0")
 
+        // During a room switch both buses play; level 0 must reach the outgoing bus too.
+        val fading = Mixer(profile)
+        for (s in 0 until ProbeProfile.SLOTS) fading.setLevel(s, 70)
+        renderFrames(fading, settle)
+        fading.switchRoom(RoomId.CAFE_STANDIN)
+        renderFrames(fading, 4_800)
+        assertEquals(2, fading.activeBusCount)
+        for (s in 0 until ProbeProfile.SLOTS) fading.setLevel(s, 0)
+        renderFrames(fading, settle)
+        assertTrue(isDigitalSilence(renderFrames(fading, 48_000)), "level 0 on both buses mid-switch")
+
         // A lone bus at level 0, bed on.
         val bus = Bus(profile)
         bus.start(RoomId.PORCH_STANDIN, IntArray(ProbeProfile.SLOTS))
@@ -44,6 +56,13 @@ class SlotBusTest {
             assertTrue(profile.levelToGain(level) > profile.levelToGain(level - 1), "level $level")
         }
         assertEquals(profile.slotMaxGain, profile.levelToGain(ProbeProfile.MAX_LEVEL), 1e-15)
+
+        // Linear in dB: every level from 1 to 100 sits on the line from -60 dB to 0 dB of the
+        // slot maximum, so the middle of the curve is checked as well as its ends.
+        for (level in 1..ProbeProfile.MAX_LEVEL) {
+            val db = 20 * Math.log10(profile.levelToGain(level) / profile.slotMaxGain)
+            assertEquals(-60.0 + (level - 1) * 60.0 / 99.0, db, 1e-9, "level $level")
+        }
     }
 
     @Test
@@ -69,6 +88,26 @@ class SlotBusTest {
         assertTrue(maxStep <= bound, "a step of $maxStep exceeds $bound")
         assertTrue(reached >= 0 && reached + 1 <= profile.smoothingFrames + profile.blockFrames, "reached at ${reached + 1}")
         assertTrue(trace.drop(reached).all { it == target }, "stays at the target")
+
+        // A level change during a ramp (a slider drag) also moves without a step.
+        val dragged = bus.slot(3)
+        dragged.setLevel(ProbeProfile.MAX_LEVEL)
+        var last = dragged.gain
+        var dragStep = 0.0
+        repeat(1_000) {
+            val g = dragged.nextGain()
+            dragStep = maxOf(dragStep, abs(g - last))
+            last = g
+        }
+        dragged.setLevel(0)
+        repeat(2 * profile.smoothingFrames) {
+            val g = dragged.nextGain()
+            dragStep = maxOf(dragStep, abs(g - last))
+            last = g
+        }
+        println("smoothing, reversed mid-ramp: max step %.6e (bound %.6e)".format(dragStep, bound))
+        assertTrue(dragStep <= bound, "a step of $dragStep exceeds $bound after a reversal")
+        assertEquals(0.0, last, "the reversed ramp ends at level 0")
     }
 
     @Test
@@ -142,6 +181,14 @@ class SlotBusTest {
         assertEquals(profile.slotMaxDbfs - 6.0206, tone, 0.5, "tone at half the slot maximum")
         val toneOnly = Bus(profile.copy(bedEnabled = false))
         toneOnly.start(RoomId.PORCH_STANDIN, levels)
-        assertTrue(!out.contentEquals(renderBus(toneOnly, 10 * 48_000)), "the bed is mixed in")
+        val toneRender = renderBus(toneOnly, 10 * 48_000)
+        // The bed is the seeded pink noise at half the slot maximum gain.
+        val pink = FloatArray(out.size)
+        PinkNoise(profile.bedSeed).render(pink, 0, pink.size)
+        val bedGain = profile.slotZeroBedShare * profile.slotMaxGain
+        var worst = 0.0
+        for (i in out.indices) worst = maxOf(worst, abs((out[i] - toneRender[i]) - bedGain * pink[i]))
+        println("slot index 0 bed: largest difference from pink noise at half the slot maximum %.3e".format(worst))
+        assertTrue(worst <= 1e-6, "the bed differs from its share by $worst")
     }
 }

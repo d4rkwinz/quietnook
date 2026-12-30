@@ -9,7 +9,7 @@ import quietnook.probe.core.signal.PinkNoise
  * The level maps to a gain by the profile's level curve; a level change ramps the gain
  * linearly over the smoothing time and ends exactly on the target.
  */
-class Slot internal constructor(private val profile: ProbeProfile, index: Int) {
+internal class Slot(private val profile: ProbeProfile, index: Int) {
     private val bed: PinkNoise? = if (index == 0 && profile.bedEnabled) PinkNoise(profile.bedSeed) else null
     private val toneShare = if (index == 0) profile.slotZeroToneShare else 1.0
     private val bedShare = profile.slotZeroBedShare
