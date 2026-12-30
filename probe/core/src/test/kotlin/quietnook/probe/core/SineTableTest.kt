@@ -79,8 +79,11 @@ class SineTableTest {
 
     @Test
     fun toneThatDoesNotFitTheTableIsRefused() {
-        // 1 005 Hz makes 100.5 cycles in 4 800 frames at 48 kHz; 875 Hz makes 87.5.
+        // 1 005 Hz makes 100.5 cycles in 4 800 frames at 48 kHz; 875 Hz makes 87.5; 1 001 Hz
+        // misses by a tenth of a cycle; 1 000 Hz at 44.1 kHz makes 108.84 cycles.
         assertFailsWith<IllegalArgumentException> { Sine(1_005.0, rate) }
+        assertFailsWith<IllegalArgumentException> { Sine(1_001.0, rate) }
+        assertFailsWith<IllegalArgumentException> { Sine(1_000.0, 44_100) }
         assertFailsWith<IllegalArgumentException> {
             Mixer(profile.copy(porchTonesHz = listOf(875.0, 1_270.0, 1_520.0, 1_700.0, 1_900.0)))
         }
