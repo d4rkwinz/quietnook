@@ -79,7 +79,9 @@ class ProbeActivity : Activity() {
             "stopped" -> getString(if (controller.lastEnd == LoopEnd.WRITE_ERROR) R.string.state_write_error else R.string.state_stopped)
             else -> getString(R.string.state_idle)
         }
-        val counts = getString(R.string.status_counts, row["frames_rendered"] as Long, row["underruns"] as Long)
+        // The underrun count is -1 while no track exists (before Play, after Stop): show "n/a".
+        val underruns = row["underruns"] as Long
+        val counts = getString(R.string.status_counts, row["frames_rendered"] as Long, if (underruns < 0) getString(R.string.status_na) else underruns.toString())
         val run = getString(R.string.status_run, controller.runId.take(8))
         status.text = state + "\n" + counts + "\n" + run
     }

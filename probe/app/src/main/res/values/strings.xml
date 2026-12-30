@@ -8,6 +8,7 @@
     <string name="state_stopping">Stopping</string>
     <string name="state_stopped">Stopped</string>
     <string name="state_write_error">Stopped: audio output error</string>
-    <string name="status_counts">Frames: %1$d · Underruns: %2$d</string>
+    <string name="status_counts">Frames: %1$d · Underruns: %2$s</string>
+    <string name="status_na">n/a</string>
     <string name="status_run">Run %1$s</string>
 </resources>

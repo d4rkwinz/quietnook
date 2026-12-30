@@ -29,6 +29,12 @@ class RenderSessionTest {
     private val wrongThreadCalls = AtomicInteger()
     private val sinks = CopyOnWriteArrayList<BlockingSink>()
 
+    /** The session under test, so that a sink can look at it while it is released. */
+    @Volatile private var current: RenderSession? = null
+
+    /** For each release, whether the session's live sink reference was already cleared. */
+    private val clearedAtRelease = CopyOnWriteArrayList<Boolean>()
+
     /** The main thread of the test: posted work runs only when the test runs it. */
     private val posted = LinkedBlockingQueue<Runnable>()
     private val ended = CopyOnWriteArrayList<LoopEnd>()
@@ -69,11 +75,28 @@ class RenderSessionTest {
         }
         override fun pause() = paused.countDown()
         override fun release() {
+            clearedAtRelease += current?.liveSink == null
             releaseGate.await(10, TimeUnit.SECONDS)
             releasedBy = Thread.currentThread()
             releases.incrementAndGet()
             live.decrementAndGet()
         }
+    }
+
+    /** A sink that accepts [fullWrites] whole writes, then blocks until pause and returns 0. */
+    inner class CountingSink(private val fullWrites: Int) : AudioSink {
+        val blocked = CountDownLatch(1)
+        private val paused = CountDownLatch(1)
+        private var calls = 0
+
+        override fun write(buf: FloatArray, off: Int, frames: Int): Int {
+            if (calls++ < fullWrites) return frames
+            blocked.countDown()
+            paused.await()
+            return 0
+        }
+        override fun pause() = paused.countDown()
+        override fun release() { live.decrementAndGet() }
     }
 
     private fun session(releaseGate: () -> CountDownLatch) = RenderSession(
@@ -96,6 +119,7 @@ class RenderSessionTest {
     fun stopThenPlayKeepsOneLiveLoopAndOneRelease() {
         val gates = ArrayList<CountDownLatch>()
         val s = session { CountDownLatch(1).also { synchronized(gates) { gates += it } } }
+        current = s
 
         assertEquals(PlayResult.STARTED, s.play())
         assertTrue(waitFor { sinks.size == 1 } && sinks[0].writing.await(10, TimeUnit.SECONDS))
@@ -126,6 +150,66 @@ class RenderSessionTest {
             assertSame(sink.creator, sink.releasedBy, "each sink is released by the thread that created it")
         }
         assertEquals(null, s.liveSink, "the reference is cleared before release")
+        assertEquals(listOf(true, true), clearedAtRelease.toList(), "inside each release, the live sink reference is already cleared")
+    }
+
+    @Test
+    fun framesWrittenCountsEveryLoopOnce() {
+        val block = ProbeAudioConfig.BLOCK_FRAMES.toLong()
+        val counting = CopyOnWriteArrayList<CountingSink>()
+        val s = RenderSession(
+            newTarget = { ThreadTarget() },
+            newSink = { CountingSink(5).also { counting += it } },
+            post = { posted.put(it) },
+            wallClock = NanoClock { System.nanoTime() },
+            cpuClock = NanoClock { 0L },
+            onEnded = { ended += it },
+        )
+        assertEquals(0L, s.framesWritten)
+
+        assertEquals(PlayResult.STARTED, s.play())
+        assertTrue(waitFor { counting.size == 1 } && counting[0].blocked.await(10, TimeUnit.SECONDS))
+        assertEquals(5 * block, s.framesWritten, "the live loop's frames")
+        s.stop()
+        runNextPosted()
+        assertEquals(5 * block, s.framesWritten, "the ended loop is counted once")
+
+        assertEquals(PlayResult.STARTED, s.play())
+        assertTrue(waitFor { counting.size == 2 } && counting[1].blocked.await(10, TimeUnit.SECONDS))
+        assertEquals(10 * block, s.framesWritten, "the ended loop and the live one")
+        s.stop()
+        runNextPosted()
+        assertEquals(10 * block, s.framesWritten, "two ended loops, each counted once")
+        assertEquals(listOf(LoopEnd.STOPPED, LoopEnd.STOPPED), ended.toList())
+    }
+
+    @Test
+    fun aThrowAfterTheTrackIsCreatedReleasesIt() {
+        val released = AtomicInteger()
+        val sink = object : AudioSink {
+            override fun write(buf: FloatArray, off: Int, frames: Int): Int = error("no write: the loop never ran")
+            override fun pause() {}
+            override fun release() {
+                released.incrementAndGet()
+                live.decrementAndGet()
+            }
+            override val bufferFrames: Int get() = throw IllegalStateException("the track died after its creation")
+        }
+        val s = RenderSession(
+            newTarget = { ThreadTarget() },
+            newSink = { sink },
+            post = { posted.put(it) },
+            wallClock = NanoClock { System.nanoTime() },
+            cpuClock = NanoClock { 0L },
+            onEnded = { ended += it },
+        )
+        assertEquals(PlayResult.STARTED, s.play())
+        runNextPosted()
+        assertEquals(listOf(LoopEnd.START_FAILED), ended.toList())
+        assertEquals(1, released.get(), "the track that was created is released once")
+        assertEquals(null, s.liveSink)
+        assertEquals(0, live.get())
+        assertEquals(PlayResult.STARTED, s.play().also { runNextPosted() }, "Play works again after start_failed")
     }
 
     @Test

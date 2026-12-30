@@ -157,6 +157,7 @@ class RenderLoopTest {
         assertEquals(0, target.wrongThreadCalls)
         assertEquals(listOf("write $block -> $block", "write $block -> 100", "write ${block - 100} -> ${block - 100}", "write $block -> $block"), sink.writes)
         assertEquals(3L * block, sink.framesWritten, "the remainder of the short block was written")
+        assertEquals(sink.framesWritten, loop.framesWritten, "the loop counts the frames the sink accepted, not the frames requested")
         assertEquals(1L, loop.shortWrites)
         val r = Records().also { ring.drain(it, Int.MAX_VALUE) }
         val short = r.of(EventKind.WRITE_SHORT)
@@ -164,6 +165,44 @@ class RenderLoopTest {
         assertEquals(listOf(block.toLong(), 100L), short[0].slice(2..3), "requested and written")
         assertEquals(3, target.log.count { it.startsWith("render") }, "the next block renders only after the short one is complete")
         assertEquals(1, sink.releases)
+    }
+
+    @Test
+    fun zeroWritesWithoutStopEndTheLoopAsWriteError() {
+        val target = FakeTarget()
+        val ring = RenderEventRing()
+        val stop = AtomicBoolean(false)
+        // From the third call on, every write returns 0. Stop comes only after 50 calls, so a loop
+        // that kept retrying would end as stopped, not write_error, and fail this test.
+        val sink = ScriptSink(stop, blocks = 100) { call, frames ->
+            if (call > 50) stop.set(true)
+            if (call >= 2) 0 else frames
+        }
+        val loop = RenderLoop(target, sink, CommandQueue(), ring, wallClock, noCpu, stop)
+        val end = runOnRenderThread(target, loop)
+
+        assertEquals(LoopEnd.WRITE_ERROR, end)
+        assertEquals(5, sink.calls, "three writes of 0 in a row, then the loop ends")
+        assertEquals(2L * block, loop.framesWritten)
+        assertEquals(1, sink.releases)
+        val r = Records().also { ring.drain(it, Int.MAX_VALUE) }
+        assertEquals(3, r.of(EventKind.WRITE_SHORT).size)
+        assertEquals(LoopEnd.WRITE_ERROR.code, r.of(EventKind.LOOP_ENDED).single()[2])
+    }
+
+    @Test
+    fun zeroWritesBetweenProgressAreRetried() {
+        val target = FakeTarget()
+        val stop = AtomicBoolean(false)
+        // Every other call returns 0 (calls 1, 3 and 5 before the fourth block is complete):
+        // never three in a row, so the loop goes on to the end.
+        val sink = ScriptSink(stop, blocks = 4) { call, frames -> if (call % 2 == 1) 0 else frames }
+        val loop = RenderLoop(target, sink, CommandQueue(), RenderEventRing(), wallClock, noCpu, stop)
+
+        assertEquals(LoopEnd.STOPPED, runOnRenderThread(target, loop))
+        assertEquals(7, sink.calls)
+        assertEquals(4L * block, loop.framesWritten)
+        assertEquals(3L, loop.shortWrites)
     }
 
     @Test

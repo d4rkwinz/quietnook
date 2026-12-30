@@ -42,25 +42,27 @@ class RenderSession(
     var liveSink: AudioSink? = null
         private set
 
+    /**
+     * The counts of the ended loops and the live loop, published as one value: a status read
+     * during "ended" sees either the loop as live or its counts as ended, never both. The render
+     * thread writes it when its loop starts and the main thread in "ended"; Play waits for
+     * "ended", so the two writes never overlap.
+     */
+    private class Totals(val endedFrames: Long, val endedShortWrites: Long, val live: RenderLoop?)
+
     @Volatile
-    private var liveLoop: RenderLoop? = null
+    private var totals = Totals(0L, 0L, null)
 
     val isPlaying: Boolean get() = state == State.PLAYING
 
     /** A loop is stopping: Stop was called and "ended" has not run yet. */
     val isStopping: Boolean get() = state == State.STOPPING
 
-    @Volatile
-    private var endedFrames = 0L
-
-    @Volatile
-    private var endedShortWrites = 0L
-
     /** Frames written by every loop of this session, the live one included. */
-    val framesWritten: Long get() = endedFrames + (liveLoop?.framesWritten ?: 0L)
+    val framesWritten: Long get() = totals.let { it.endedFrames + (it.live?.framesWritten ?: 0L) }
 
     /** Short writes of every loop of this session, the live one included. */
-    val shortWrites: Long get() = endedShortWrites + (liveLoop?.shortWrites ?: 0L)
+    val shortWrites: Long get() = totals.let { it.endedShortWrites + (it.live?.shortWrites ?: 0L) }
 
     fun play(intentId: Long = 0): PlayResult {
         when (state) {
@@ -101,16 +103,26 @@ class RenderSession(
                 ring.record(EventKind.LOOP_ENDED, wallClock.now(), LoopEnd.START_FAILED.code, 0, 0, 0, 0, 0, 0, 0)
                 return
             }
-            ring.record(EventKind.TRACK, wallClock.now(), sink.bufferFrames.toLong(), sink.sampleRate.toLong(), 0, 0, 0, 0, 0, 0)
-            liveSink = sink
-            val published = object : AudioSink by sink {
-                override fun release() {
-                    liveSink = null
-                    sink.release()
+            val loop: RenderLoop
+            try {
+                ring.record(EventKind.TRACK, wallClock.now(), sink.bufferFrames.toLong(), sink.sampleRate.toLong(), 0, 0, 0, 0, 0, 0)
+                liveSink = sink
+                val published = object : AudioSink by sink {
+                    override fun release() {
+                        liveSink = null
+                        sink.release()
+                    }
                 }
+                loop = RenderLoop(target, published, queue, ring, wallClock, cpuClock, flag)
+            } catch (e: Throwable) {
+                // The loop never ran, so its finally cannot release the sink: release it here.
+                liveSink = null
+                sink.release()
+                if (e !is RuntimeException) throw e
+                ring.record(EventKind.LOOP_ENDED, wallClock.now(), LoopEnd.START_FAILED.code, 0, 0, 0, 0, 0, 0, 0)
+                return
             }
-            val loop = RenderLoop(target, published, queue, ring, wallClock, cpuClock, flag)
-            liveLoop = loop
+            totals = totals.let { Totals(it.endedFrames, it.endedShortWrites, loop) }
             end = loop.run()
         } finally {
             liveSink = null
@@ -120,11 +132,9 @@ class RenderSession(
     }
 
     private fun ended(end: LoopEnd) {
-        liveLoop?.let {
-            endedFrames += it.framesWritten
-            endedShortWrites += it.shortWrites
-        }
-        liveLoop = null
+        val t = totals
+        val loop = t.live
+        if (loop != null) totals = Totals(t.endedFrames + loop.framesWritten, t.endedShortWrites + loop.shortWrites, null)
         state = State.IDLE
         stopFlag = null
         commands = null

@@ -15,8 +15,9 @@ import kotlin.math.sqrt
 /**
  * One render loop, run on the render thread. Per block: drain the command ring and apply each
  * command to [target], render one block, and write it to [sink], completing short writes. Every
- * [statsFrames] frames it records `render_stats`. A negative write records `write_short` and ends
- * the loop with `write_error`; the [stop] flag ends it with `stopped`. The sink is released in
+ * [statsFrames] frames it records `render_stats`. A negative write, or three writes in a row that
+ * return 0 without Stop, records `write_short` and ends the loop with `write_error`; the [stop]
+ * flag ends it with `stopped`. The sink is released in
  * `finally`, then `loop_ended` is recorded. Nothing is allocated per block.
  */
 class RenderLoop(
@@ -63,6 +64,7 @@ class RenderLoop(
     }
 
     private fun blocks(): LoopEnd {
+        var zeroWrites = 0
         while (!stop.get()) {
             commands.drain(this, ProbeAudioConfig.COMMAND_RING_RECORDS)
 
@@ -89,7 +91,11 @@ class RenderLoop(
                         framesWritten += n
                         return LoopEnd.STOPPED
                     }
+                    // A blocking write returns 0 only after pause; without Stop, a few in a row
+                    // would spin at audio priority and fill the event ring, so the loop ends.
+                    if (n == 0 && ++zeroWrites >= MAX_ZERO_WRITES) return LoopEnd.WRITE_ERROR
                 }
+                if (n > 0) zeroWrites = 0
                 off += n
                 framesWritten += n
             }
@@ -171,5 +177,8 @@ class RenderLoop(
 
     private companion object {
         const val SILENCE_MDB = -200_000L
+
+        /** Writes that return 0 in a row, without Stop, after which the loop ends with `write_error`. */
+        const val MAX_ZERO_WRITES = 3
     }
 }
