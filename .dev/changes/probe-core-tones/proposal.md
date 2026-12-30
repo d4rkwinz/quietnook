@@ -1,6 +1,6 @@
 # Proposal: Cheap core tones and tighter core checks
 
-**Status**: draft
+**Status**: approved
 
 ## Summary
 
