@@ -33,7 +33,7 @@ Scope: Add a pure Kotlin/JVM module `probe/core` that generates the M0 probe's t
 - [Inferred] Using one Kotlin version everywhere avoids relying on forward metadata reading, which Kotlin describes as "Preferably (but we can't guarantee it)" — https://kotlinlang.org/docs/kotlin-evolution-principles.html (read 2026-12-30)
 
 ## Execution Flow
-1. **Entry**: `probe/core/src/main/kotlin/quietnook/probe/core/Mixer.kt:render(out, frames)`: the owner (later the Android render thread; in this change a JUnit test) asks for one block of mono float samples.
+1. **Entry**: `probe/core/src/main/kotlin/quietnook/probe/core/mix/Mixer.kt:render(out, frames)`: the owner (later the Android render thread; in this change a JUnit test) asks for one block of mono float samples.
 2. **Step**: `Mixer.applyPending()`: commands set since the last block (slot level, room switch, mute) are applied at the block boundary. All calls come from one thread in this change.
 3. **Step**: `Bus.render()`: each active bus renders its five `Slot`s; each slot multiplies its generator by a smoothed gain from `ProbeProfile.levelToGain`.
 4. **Step**: `Mixer.render()`: buses are summed with linear fade envelopes whose sum stays at or below 1; a fully faded outgoing bus is returned to the preallocated pool; the sync chirp is added when scheduled; then the mute gate ramps, so it silences the chirp too.
@@ -42,10 +42,10 @@ Scope: Add a pure Kotlin/JVM module `probe/core` that generates the M0 probe's t
 ## Affected Files
 | File | Why |
 |------|-----|
-| `probe/settings.gradle.kts`, `probe/build.gradle.kts`, `probe/gradle/libs.versions.toml`, `probe/gradle/wrapper/*`, `probe/gradlew`, `probe/gradlew.bat`, `probe/gradle.properties` | New Gradle root with pinned toolchain |
+| `probe/settings.gradle.kts`, `probe/gradle/libs.versions.toml`, `probe/gradle/wrapper/*`, `probe/gradlew`, `probe/gradlew.bat`, `probe/gradle.properties`, `probe/.gitignore` | New Gradle root with pinned toolchain and wrapper jar; no root `build.gradle.kts` |
 | `probe/core/build.gradle.kts`, `probe/core/gradle.lockfile` | New JVM module, locked dependencies |
-| `probe/core/src/main/kotlin/quietnook/probe/core/**` | Generators, slot, bus, mixer, profile, level analysis |
-| `probe/core/src/test/kotlin/quietnook/probe/core/**` | Tests named in tasks.md |
+| `probe/core/src/main/kotlin/quietnook/probe/core/**` | `ProbeProfile.kt`; generators in `signal/`; slot, bus, rooms and mixer in `mix/`; level analysis in `analysis/` |
+| `probe/core/src/test/kotlin/quietnook/probe/core/**` | The 24 tests named in tasks.md, in 8 files |
 | `.github/workflows/probe-core.yml` | CI job `probe-core` |
 | `.gitattributes` | Line endings for `gradlew`, `gradlew.bat`; `*.jar` binary |
 | `.dev/project.md` | Probe-only test command in Build Commands; "no code" sentences corrected |

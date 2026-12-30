@@ -4,35 +4,74 @@
 
 ## 1. Toolchain
 
-- [ ] 1.1 Create `probe/settings.gradle.kts` (includes `:core`), `probe/gradle.properties` (`org.gradle.jvmargs=-Xmx1g`, `org.gradle.workers.max=2`, so every build, the contract commands included, stays within 1 GB of heap and 2 workers), `probe/gradle/libs.versions.toml` (Kotlin 2.2.10), the Gradle 9.4.1 wrapper (`probe/gradlew`, `probe/gradlew.bat`, `probe/gradle/wrapper/*`, `distributionSha256Sum=2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb`), `probe/core/build.gradle.kts` (`jvmToolchain(17)`, JUnit Platform, `kotlin("test")`, Kotlin `allWarningsAsErrors` for compiler warnings only, `tasks.test { jvmArgs("-XX:-DoEscapeAnalysis") }`, dependency locking with `LockMode.STRICT`), `probe/core/gradle.lockfile`, and `.gitattributes` rules for `gradlew`, `gradlew.bat` and `*.jar`. If the build fails on this pairing, stop and report to the lead; do not change versions. · Check: `cd probe && ./gradlew :core:test` runs on JDK 17; criteria `wrapper-pinned`, `toolchain-pinned`, `lock-refuses-drift`; confirm that the build output contains Gradle's lock state error text that `lock-refuses-drift` expects (`Resolved 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10' which is not part of the dependency lock state`, from Gradle 9.4.1 `DependencyLockingGraphVisitor.java:157`); if the wording differs, stop and report to the lead
+- [ ] 1.1 Create these files. If the build fails on this pairing, stop and report to the lead; do not change versions.
+  - `probe/settings.gradle.kts`, which includes `:core`.
+  - `probe/gradle.properties` with `org.gradle.jvmargs=-Xmx1g` and `org.gradle.workers.max=2`, so every build, the contract commands included, stays within 1 GB of heap and 2 workers.
+  - `probe/.gitignore` with `build/`, `.gradle/` and `.kotlin/`.
+  - `probe/gradle/libs.versions.toml` with Kotlin 2.2.10.
+  - The Gradle 9.4.1 wrapper: `probe/gradlew`, `probe/gradlew.bat` and `probe/gradle/wrapper/*`, with `distributionSha256Sum=2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb`. `gradle-wrapper.jar` must have SHA-256 `55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c`, the published 9.4.1 wrapper checksum.
+  - `probe/core/build.gradle.kts` with `jvmToolchain(17)`, JUnit Platform, `kotlin("test")`, Kotlin `allWarningsAsErrors` for compiler warnings only, `tasks.test { jvmArgs("-XX:-DoEscapeAnalysis") }` and dependency locking with `LockMode.STRICT`. It has no `ignoreFailures`, `failOnNoDiscoveredTests`, `failOnNoMatchingFilter`, `excludeTestsMatching` or `enabled = false`.
+  - `probe/core/gradle.lockfile`.
+  - `.gitattributes` rules for `gradlew`, `gradlew.bat` and `*.jar`.
+
+  Find out whether Gradle 9 needs an explicit `junit-platform-launcher` in `testRuntimeOnly`.
+
+  · Check:
+  - `cd probe && ./gradlew :core:test` runs on JDK 17.
+  - Criteria `wrapper-pinned`, `toolchain-pinned` and `lock-refuses-drift` pass.
+  - The build output contains the lock state error text that `lock-refuses-drift` expects: `Resolved 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10' which is not part of the dependency lock state`, from Gradle 9.4.1 `DependencyLockingGraphVisitor.java:157`. If the wording differs, stop and report to the lead.
+  - The Gradle XML results name each test as `name="<test>"` or `name="<test>()"`, which is the form `core-tests-pass` reads. If the form differs, stop and report to the lead.
 
 ## 2. Generators and profile
 
-- [ ] 2.1 Add `ProbeProfile.kt` (every declared value, including `bedEnabled`) and `signal/Generator.kt`, `Sine.kt`, `PinkNoise.kt`, `SyncChirp.kt` · Test: `probe/core/src/test/kotlin/quietnook/probe/core/SignalGeneratorsTest.kt` (`sineIsPhaseContinuousAcrossBlocks`, `pinkNoiseIsRepeatableForASeed`, `pinkNoiseFallsThreeDecibelsPerOctave`, `everyGeneratorStaysWithinFullScale`, `syncChirpMatchesReferenceFromItsFrame`, `chirpInThePastIsRejected`)
+- [ ] 2.1 Add `ProbeProfile.kt`, with every declared value of the blueprint table including `bedEnabled`, and `signal/Generator.kt`, `Sine.kt`, `PinkNoise.kt` and `SyncChirp.kt`. · Test:
+  - `probe/core/src/test/kotlin/quietnook/probe/core/ProbeProfileTest.kt`: `declaredValuesMatchBlueprint`, which checks every value of the blueprint table.
+  - `probe/core/src/test/kotlin/quietnook/probe/core/SignalGeneratorsTest.kt`: `sineIsPhaseContinuousAcrossBlocks`, `pinkNoiseIsRepeatableForASeed`, `pinkNoiseFallsThreeDecibelsPerOctave`, `everyGeneratorStaysWithinFullScale`, `syncChirpMatchesReferenceFromItsFrame` and `chirpInThePastIsRejected`. `chirpInThePastIsRejected` also asserts that a chirp overlapping a scheduled chirp throws.
 
 ## 3. Mixer
 
-- [ ] 3.1 Add `mix/Slot.kt`, `mix/Bus.kt`, `mix/RoomSet.kt` (porch and café tone sets, slot 1 bed and tone at half the slot maximum each), level curve and envelope smoothing, with a test hook that exposes the gain envelope · Test: `probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt` (`levelZeroIsExactSilence`, `levelCurveIsMonotonic`, `gainEnvelopeStepStaysWithinSmoothingSlope`, `sweepingOneSlotChangesOnlyItsOwnBand`, `invalidLevelOrSlotIsRejected`, `slotOneBedAndToneStayWithinSlotMaximum`)
-- [ ] 3.2 Add room switch, linear envelopes with sum at most 1, retirement, the pool of 4 buses plus one spare, and latest-request-wins to `mix/Mixer.kt` · Test: `probe/core/src/test/kotlin/quietnook/probe/core/RoomSwitchTest.kt` (`switchRetiresOutgoingWithinIntervalBedOff`, `retirementWithBedMatchesNeverExistedReference`, `rapidSwitchesLeaveOneActiveBusAfterInterval`, `fullPoolUsesSpareBusAndLatestRoomWins`, `sameRoomSelectionChangesNothing`)
-- [ ] 3.3 Add the master mute gate after the chirp mix · Test: `probe/core/src/test/kotlin/quietnook/probe/core/MuteGateTest.kt` (`muteReachesExactDigitalSilenceIncludingChirp`, `mutedLevelChangesAreSilentAndUnmuteRestoresMix`)
-- [ ] 3.4 Check the declared ceiling in the worst case · Test: `probe/core/src/test/kotlin/quietnook/probe/core/PeakCeilingTest.kt` (`worstCaseStaysAtOrBelowCeiling`)
+- [ ] 3.1 Add `mix/Slot.kt`, `mix/Bus.kt` and `mix/RoomSet.kt`: the porch and café tone sets, with slot index 0 (the first slot, product slot 1) holding the bed and the tone at half the slot maximum each. Add the level curve and the envelope smoothing, with a test hook that exposes the gain envelope. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt`
+  - `levelZeroIsExactSilence`, `levelCurveIsMonotonic`, `invalidLevelOrSlotIsRejected` and `slotOneBedAndToneStayWithinSlotMaximum`.
+  - `gainEnvelopeStepStaysWithinSmoothingSlope` checks that the gain reaches the target within 2 400 samples plus one block, and that no step exceeds the slope by more than 1e-6 of the slot maximum gain.
+  - `sweepingOneSlotChangesOnlyItsOwnBand` sweeps each of the five slots of both stand-ins.
+- [ ] 3.2 Add to `mix/Mixer.kt`:
+  - the porch stand-in at full envelope from frame 0;
+  - the room switch, with linear envelopes whose sum is at most 1, retired gain exactly 0.0 and fade-in end exactly 1.0;
+  - retirement, and the pool of 4 buses plus one spare, whose reused bus resets its generators at its start frame;
+  - latest request wins;
+  - the read-only counters `activeBusCount`, `busesStarted` and `cutFades`.
+
+  · Test: `probe/core/src/test/kotlin/quietnook/probe/core/RoomSwitchTest.kt`
+  - `switchRetiresOutgoingWithinIntervalBedOff` checks the rise and the fall between two consecutive 1 s windows, then −90 dBFS and one active bus.
+  - `retirementWithBedMatchesNeverExistedReference` and `rapidSwitchesLeaveOneActiveBusAfterInterval`.
+  - `fullPoolUsesSpareBusAndLatestRoomWins` checks the allocated-bytes counter, that `cutFades` rises by 1, and that the last room requested is the one heard.
+  - `sameRoomSelectionChangesNothing`.
+- [ ] 3.3 Add the master mute gate after the chirp mix. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/MuteGateTest.kt`
+  - `muteReachesExactDigitalSilenceIncludingChirp`.
+  - `mutedLevelChangesAreSilentAndUnmuteRestoresMix` checks that `busesStarted` is unchanged and that levels are within 0.1 dB of the same commands rendered without mute.
+- [ ] 3.4 Check the declared ceiling of −1 dBFS (0.8913) in the worst case and through the pool-full sequence. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/PeakCeilingTest.kt` (`worstCaseStaysAtOrBelowCeiling`)
 
 ## 4. Analysis and allocation
 
-- [ ] 4.1 Add `analysis/Levels.kt` (peak dBFS, windowed RMS, digital silence) and `analysis/Goertzel.kt` · Test: `probe/core/src/test/kotlin/quietnook/probe/core/AnalysisTest.kt` (`peakRmsAndGoertzelMatchKnownSignals`, `digitalSilenceRejectsOneNonZeroSample`)
-- [ ] 4.2 Make the single-threaded render path allocation-free (preallocated buffers, no boxing, no per-block lambdas) · Test: `probe/core/src/test/kotlin/quietnook/probe/core/RenderAllocationTest.kt` (`steadyStateRenderAllocatesNothing`)
+- [ ] 4.1 Add `analysis/Levels.kt` (peak dBFS, windowed RMS, digital silence by `== 0.0f`) and `analysis/Goertzel.kt` (rectangular window, amplitude-calibrated). · Test: `probe/core/src/test/kotlin/quietnook/probe/core/AnalysisTest.kt`
+  - `peakRmsAndGoertzelMatchKnownSignals`: a full-scale sine reads 0 dBFS peak, −3.01 dBFS RMS and a 0 dBFS Goertzel level.
+  - `digitalSilenceRejectsOneNonZeroSample`.
+- [ ] 4.2 Make the single-threaded render path allocation-free (preallocated buffers, no boxing, no per-block lambdas). · Test: `probe/core/src/test/kotlin/quietnook/probe/core/RenderAllocationTest.kt` (`steadyStateRenderAllocatesNothing`). The test first asserts that the runtime's input arguments contain `-XX:-DoEscapeAnalysis`.
 
 ## 5. CI and docs
 
-- [ ] 5.1 Add `.github/workflows/probe-core.yml`: job `probe-core` on `pull_request` touching `probe/**` or the workflow, `permissions: contents: read`, `actions/checkout@v4` with `persist-credentials: false`, `gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` (v6.5.0), `actions/setup-java@v4` Temurin 17, `cd probe && ./gradlew :core:test` · Check: the job succeeds on the PR head
-- [ ] 5.2 Add `cd probe && ./gradlew :core:test` to Build Commands in `.dev/project.md` and as a gate in `.orpus/protocol/process-contract.md` (owner-review by its own text), labelled probe-only in both (the product stack stays undecided). Correct the sentences that say no code or test command exists (`.dev/project.md` Overview and Build Commands; the "no application code yet" sentence of the process contract) to say that the only code is the M0 probe and that the product stack stays undecided. Put a header comment in each test file and a line in the PR body saying the results are engineering evidence only · Check: criterion `evidence-boundary-stated`; both files name the command as probe-only and choose no stack
-- [ ] 5.3 Before handoff, run criteria `no-media-files` and `no-personal-data`, and the gates `node .github/scripts/check-links.cjs` and `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` from the repository root · Check: all four exit 0
+- [ ] 5.1 Add `.github/workflows/probe-core.yml` in the blueprint layout ("CI workflow layout"). · Check: criterion `ci-workflow-shape` exits 0, and the job succeeds on the PR head.
+  - Job `probe-core` runs on `pull_request` with `paths` `probe/**` and `.github/workflows/probe-core.yml`, and with `permissions: contents: read`.
+  - Steps, each one `- uses:` or `- run:` line, in this order: `actions/checkout@v4` with `persist-credentials: false`; `gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` (v6.5.0); `actions/setup-java@v4` with `distribution: temurin` and `java-version: '17'`; `run: cd probe && ./gradlew :core:test`.
+  - No `if:`, no `continue-on-error:` and no write permission.
+- [ ] 5.2 Add `cd probe && ./gradlew :core:test` to Build Commands in `.dev/project.md` and as a gate in `.orpus/protocol/process-contract.md` (owner-review by its own text). In both files, the label probe-only is on the same line as the command; the product stack stays undecided. Correct the sentences that say no code or test command exists (`.dev/project.md` Overview and Build Commands; the "no application code yet" sentence of the process contract) to say that the only code is the M0 probe and that the product stack stays undecided. In the first 20 lines of each test file, put a header comment saying the results are engineering evidence only and do not count for QN-01, QN-02 or an M0 threshold, and put a line in the PR body saying the same. · Check: criteria `probe-command-documented`, `test-headers-state-evidence-boundary` and `evidence-boundary-stated`; neither file chooses a stack.
+- [ ] 5.3 Before handoff, run criteria `no-media-files` and `no-personal-data`, and the gates `node .github/scripts/check-links.cjs` and `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` from the repository root. · Check: all four exit 0.
 
 ---
 
 ## Notes
 
-- 23 tests in total; criterion `core-tests-pass` requires at least 23 and none skipped.
+- 24 tests in total, in 8 files. Criterion `core-tests-pass` requires at least 24 testcases, none skipped, failed or errored, and finds each of the 24 names in its class's result file.
 - Offline render tests are engineering evidence for the core only. They never count for QN-01, QN-02 or any M0 threshold ([plan.md](plan.md), section 5).
 - The gap finder moved to the trial kit (plan change 6), where it is tested on noise-filled gaps.
-- Draft acceptance criteria are in [criteria.json](criteria.json).
+- The acceptance criteria are in [criteria.json](criteria.json).

@@ -20,19 +20,20 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 
 ### User Stories
 1. As the builder, I want generated test signals and a five-slot mixer that run on the JVM so that I can check mixing, retirement and mute without a phone.
-2. As the tester, I want named offline tests with a minimum test count so that I can verify the core on a clean checkout and cannot pass an empty build.
+2. As the tester, I want named offline tests whose names and results I can check, so that I can verify the core on a clean checkout and an empty or failing build cannot pass.
 3. As the Owner, I want the core built on the toolchain the Expo candidate already uses so that the later engine is shared unchanged by both candidates.
 
 ### Success Criteria
-- [ ] `cd probe && ./gradlew :core:test` runs at least 23 tests, none skipped, on JDK 17 with Gradle 9.4.1 (checksum pinned), Kotlin 2.2.10 and strictly locked dependencies.
-- [ ] Every probe sound is generated in code; the diff adds no recording, image or prototype media.
-- [ ] With the bed off, sweeping one slot changes only its own band; a level jump makes no gain-envelope step steeper than the smoothing allows.
-- [ ] With the bed off, porch tones read below −90 dBFS after the retirement interval; with the bed on, the output after the interval equals a reference render in which the porch bus never existed.
-- [ ] After rapid switches exactly one bus is active and the output matches a café-only reference; a full pool uses the spare bus and the latest request wins.
-- [ ] Mute, including a scheduled chirp, reaches exact digital zero within the mute ramp; unmute restores the mix without rebuilding buses.
-- [ ] The worst case (all slots at 100, bed on, switch in progress, chirp) stays at or below the declared peak ceiling.
-- [ ] Ten seconds of steady-state render allocate nothing on the rendering thread with escape analysis off.
-- [ ] CI job `probe-core` succeeds on the PR head with the wrapper validated by a commit-pinned action.
+- [ ] `cd probe && ./gradlew :core:test` runs all 24 named tests, none skipped, failed or errored, on JDK 17 with Gradle 9.4.1 (distribution and wrapper jar checksums pinned), Kotlin 2.2.10 and strictly locked dependencies; the build cannot ignore a failing test.
+- [ ] `ProbeProfile` holds exactly the declared probe values of the blueprint table.
+- [ ] Every probe sound is generated in code; the diff adds no recording, video, image or prototype media.
+- [ ] With the bed off, sweeping each of the five slots of both stand-ins changes only its own band; after a level jump the gain reaches its target within 50 ms plus one block, and no gain-envelope step is steeper than the smoothing allows.
+- [ ] With the bed off, café tones rise and porch tones fall during the retirement interval, and porch tones read below −90 dBFS after it; with the bed on, the output after the interval equals a reference render in which the porch bus never existed.
+- [ ] After rapid switches exactly one bus is active and the output matches a café-only reference; a full pool uses the spare bus, the latest request wins and nothing is allocated.
+- [ ] Mute, including a scheduled chirp, reaches exact digital zero within the 20 ms mute ramp; unmute restores the mix without starting a bus.
+- [ ] The worst case (all slots at 100, bed on, switch in progress, chirp) and the pool-full sequence stay at or below −1 dBFS.
+- [ ] Ten seconds of steady-state render allocate nothing on the rendering thread with escape analysis off, which the test asserts.
+- [ ] CI job `probe-core` succeeds on the PR head: it validates the wrapper with a commit-pinned action before the core tests on JDK 17, for pull requests that touch `probe/` or the workflow.
 
 ### Constraints
 - Generated test signals only; no recordings, images or historical prototype material (`docs/delivery.md:23`; `.dev/project.md:57`).
@@ -48,7 +49,7 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 
 ### Settled decisions (lead, 2026-12-30)
 - Q1 Toolchain. Gradle 9.4.1 with KGP 2.2.10 and JDK 17 is the pairing AGP 9.2 documents ([AGP 9.2](https://developer.android.com/build/releases/agp-9-2-0-release-notes)); AGP 9.2.1 brings KGP 2.2.10 at runtime and Expo SDK 58 accepts Kotlin 2.2.10. Kotlin's own table stops at Gradle 8.14 for 2.2.x, so deprecation warnings are possible. No fallback versions: if task 1.1 does not build, stop and report to the lead.
-- Q2 Probe values, corrected after critique: the table in [blueprint.md](blueprint.md), "Declared probe values". Tones chosen so no second or third harmonic lands within 25 Hz of another tone (closest is 40 Hz); chirp 2.5–6 kHz, above every tone; slot 1 bed and tone at half the slot maximum each; pool of 4 plus a spare bus with latest request wins. The retirement interval is a probe value the Owner may revise at the threshold freeze; that does not block this change.
+- Q2 Probe values, corrected after critique: the table in [blueprint.md](blueprint.md), "Declared probe values". Tones chosen so no second or third harmonic lands within 25 Hz of another tone (closest is 40 Hz); chirp 2.5–6 kHz, above every tone; slot index 0 (the first slot, product slot 1) bed and tone at half the slot maximum each; pool of 4 plus a spare bus with latest request wins. The retirement interval is a probe value the Owner may revise at the threshold freeze; that does not block this change.
 - Q3 Mono float output from the core; channel layout in plan change 2.
 - Q4 Dependency locking in strict mode now; Gradle verification metadata in plan change 2, when Android dependencies arrive.
 - Q5 Internal Kotlin package `quietnook.probe.core`; not an application ID, never published.
@@ -57,11 +58,11 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 
 ### In Scope
 
-- Gradle root `probe/` with the pinned wrapper, version catalog, Kotlin 2.2.10, JDK 17 toolchain in `probe/core/build.gradle.kts`, strict dependency locking, `.gitattributes` rules
+- Gradle root `probe/` with the pinned wrapper and wrapper jar, version catalog, Kotlin 2.2.10, JDK 17 toolchain in `probe/core/build.gradle.kts`, strict dependency locking, `probe/.gitignore` for build output, `.gitattributes` rules
 - `probe/core`: `ProbeProfile` (with `bedEnabled`), generators (sine, pink noise, sync chirp), slot, bus, room stand-ins, mixer with switch, retirement, pool, mute gate and peak ceiling
 - Level analysis: peak dBFS, windowed RMS, Goertzel, digital silence
-- 23 tests listed in tasks.md and the draft contract [criteria.json](criteria.json)
-- CI workflow job `probe-core`
+- 24 tests listed in tasks.md and the contract [criteria.json](criteria.json)
+- CI workflow job `probe-core` in the layout of the blueprint
 - The probe-only test command as a row in Build Commands of `.dev/project.md` and as a probe-only gate in `.orpus/protocol/process-contract.md`. In both files, the sentences that say no code or test command exists are corrected without implying a stack choice
 
 ### Out of Scope
@@ -79,7 +80,7 @@ The M0 builder, the independent tester and reviewer, and the Owner, who reads th
 
 | Area | Impact |
 |------|--------|
-| `probe/` (new) | Gradle root and `core` module |
+| `probe/` (new) | Gradle root, `core` module and `probe/.gitignore` |
 | `.github/workflows/probe-core.yml` (new) | CI job for the core tests |
 | `.gitattributes` | Line endings for the wrapper scripts, `*.jar` binary |
 | `.dev/project.md` | One probe-only row in Build Commands; the "no application code" and "no test commands yet" sentences corrected; the product stack stays undecided |
