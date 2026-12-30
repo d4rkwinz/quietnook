@@ -92,4 +92,5 @@
 
 - 5.1 stays open in this file: criterion `ci-workflow-shape` passes, and the other half of its check, the `probe-core` job on the PR head, can only run after the push. Its result is reported with the PR.
 - Gradle 9.4.1 needs no explicit `junit-platform-launcher`: the Kotlin plugin adds 1.10.1 to `testRuntimeOnly`, and it is in the lockfile.
+- Allocation checks and the JIT: on HotSpot, each change of a method from C1 to C2 code allocates a few small objects on the calling thread. In a fresh JVM, the 10 s span after 1 s of warm-up allocated 1 216 bytes, all at such tier changes (0 bytes with `-Xint` or C1 only), and one stored run of `core-tests-pass` failed with 816 bytes. `warmUpJit` in `TestSignals.kt` drives the methods through the tiers on spare mixers first. The mixer under test still gets 1 s of warm-up, and the bound is unchanged. Since then, three stored runs have measured 0 bytes.
 - The change is not archived before the PR. Criterion `no-personal-data` excludes its own pattern file by the path `.dev/changes/probe-signal-core/criteria.json`; after an archive that file would sit under `.dev/archive/` and the criterion would match its own patterns.
