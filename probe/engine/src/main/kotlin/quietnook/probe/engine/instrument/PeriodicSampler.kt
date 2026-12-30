@@ -70,6 +70,17 @@ class PeriodicSampler(
         }
     }
 
+    /**
+     * Milliseconds from [now] until the next sample is due, rounded up, at least 1 and at most
+     * [maxMs]. The logger waits this long, not a fixed second: a fixed wait after the work of each
+     * tick drifts behind the grid and skips one sample every few hundred ticks.
+     */
+    fun millisUntilDue(now: Long, maxMs: Long = 1_000L): Long {
+        val ns = minOf(nextUnderrun, nextTimestamp, nextDevice) - now
+        if (ns <= 0) return 1L
+        return ((ns + 999_999L) / 1_000_000L).coerceIn(1L, maxMs)
+    }
+
     /** The first time on the grid of [due] and [interval] after [now]. */
     private fun following(due: Long, interval: Long, now: Long): Long = due + ((now - due) / interval + 1) * interval
 

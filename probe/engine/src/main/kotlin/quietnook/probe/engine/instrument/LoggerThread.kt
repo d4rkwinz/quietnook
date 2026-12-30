@@ -93,7 +93,8 @@ class LoggerThread(
         while (true) {
             val ticket: Long
             synchronized(lock) {
-                if (requested == done) lock.wait(1_000)
+                // Until the next sample is due, so the samples stay on the 1 s grid.
+                if (requested == done) lock.wait(sampler.millisUntilDue(clock()))
                 ticket = requested
             }
             sampler.tick(clock())

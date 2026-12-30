@@ -82,6 +82,30 @@ class PeriodicSamplerTest {
     }
 
     @Test
+    fun waitingUntilDueKeepsOneSamplePerSecondWhenEachTickTakesTime() {
+        val out = Records()
+        val sampler = PeriodicSampler(FakeSource(), out)
+        var now = start
+        sampler.start(now)
+        // The logger's loop: wait as the sampler says, tick, then 5 ms of draining and writing.
+        // A fixed 1 s wait after that work would fall behind and skip a grid second about every
+        // 200 s, too few samples for the trial reader's coverage rule over a 3 700 s window.
+        val end = start + 3_700 * second
+        while (now < end) {
+            now += sampler.millisUntilDue(now) * 1_000_000
+            sampler.tick(now)
+            now += 5_000_000
+        }
+        val s = out.of(EventKind.STATE_SAMPLE)
+        assertTrue(s.size >= 3_699, "one state sample per second, got ${s.size}")
+        assertTrue(s.zipWithNext().all { (a, b) -> b[1] - a[1] <= second + 10_000_000 }, "no gap above 1.01 s")
+        val fresh = PeriodicSampler(FakeSource(), Records()).also { it.start(start) }
+        assertEquals(1_000L, fresh.millisUntilDue(start), "at most 1 s")
+        assertEquals(1L, fresh.millisUntilDue(start + 999_999_999), "rounded up")
+        assertEquals(1L, fresh.millisUntilDue(start + 3 * second), "overdue: at least 1 ms, never 0, which would wait forever")
+    }
+
+    @Test
     fun samplesContinueWhileRenderStalls() {
         // A render loop that stalls inside its first write and never comes back until the end.
         val stall = CountDownLatch(1)
