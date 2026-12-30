@@ -75,3 +75,15 @@
 - Offline render tests are engineering evidence for the core only. They never count for QN-01, QN-02 or any M0 threshold ([plan.md](plan.md), section 5).
 - The gap finder moved to the trial kit (plan change 6), where it is tested on noise-filled gaps.
 - The acceptance criteria are in [criteria.json](criteria.json).
+
+## Notes for the coding part (tester, after rev 2)
+
+- Build the porch-never-existed reference (`retirementWithBedMatchesNeverExistedReference`) and the café-only reference (`rapidSwitchesLeaveOneActiveBusAfterInterval`) from a `Bus` started at the café start frame with its generators reset. Do not build them from a plain `Mixer`, which starts in porch.
+- In `probe/core/build.gradle.kts`, no comment may contain `ignoreFailures`, `excludeTestsMatching` or `enabled = false`, because `toolchain-pinned` reads comments too. The `jvmArgs(...)` call with `-XX:-DoEscapeAnalysis` stays on one line.
+- In `probe/core`, `probe/gradle/libs.versions.toml` and `probe/settings.gradle.kts`, no comment may contain `import android.`, `androidx.`, `com.android.` or `plugins.android`, because `no-android-dependency` reads comments too.
+- In `.github/workflows/probe-core.yml`:
+  - no trailing comment on the `java-version` line;
+  - no `push` trigger;
+  - `paths` sits under `pull_request`;
+  - Gradle flags between `./gradlew` and `:core:test` carry no value, so `--max-workers=2` is refused. The limits stay in `probe/gradle.properties`.
+- Every `.kt` file under `probe/core/src/test`, helpers included, carries the evidence header in its first 20 lines.
