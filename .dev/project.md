@@ -4,7 +4,7 @@
 
 QuietNook is a mobile focus and reading companion. A reader chooses one of three places (Rainy Porch / Hiên mưa, Morning Café / Cà phê sáng, Midnight Library / Thư viện đêm), tunes five sounds and lets a focus interval pass into open-ended overtime before choosing a break. It ships in Vietnamese and English.
 
-**Current state: documentation, team setup and the M0 probe core.** The repository holds the H2.3 product, design, architecture, data and delivery documents plus the team setup. It contains no application code yet. The only code is the M0 probe signal core under `probe/`, a JVM-only Kotlin module with its own Gradle wrapper, lockfile and test command; it serves the M0 trial only. The product technology stack stays undecided. See [README.md](../README.md) for the document map and [docs/context.md](../docs/context.md) D8 for what work the Owner has allowed.
+**Current state: documentation, team setup and the M0 probe core.** The repository holds the H2.3 product, design, architecture, data and delivery documents plus the team setup. It contains no application code yet. The only code is the M0 probe under `probe/`: the JVM-only signal core, plus an Android engine library and a probe app that host it, with their own Gradle wrapper, lockfiles and probe-only commands; it serves the M0 trial only. The product technology stack stays undecided. See [README.md](../README.md) for the document map and [docs/context.md](../docs/context.md) D8 for what work the Owner has allowed.
 
 ## Tech Stack
 
@@ -32,7 +32,7 @@ The product stack is undecided. Nothing is installed for the app. The M0 probe c
 | `.github/scripts/` | Repository checks, such as the relative link check |
 | `.github/pr-naming/` | Vendored PR naming validator (dev-workflow) |
 | `.dev/` | dev-workflow specs, changes and archive |
-| `probe/` | M0 probe only: the JVM signal core (`probe/core`) and its Gradle build; not the app |
+| `probe/` | M0 probe only: the JVM signal core (`probe/core`), the Android engine (`probe/engine`), the probe app (`probe/app`) and their Gradle build; not the app |
 
 ## Architecture
 
@@ -62,7 +62,7 @@ Run `/dev-workflow:init` with "Deep" analysis once application code exists to po
 
 ## Build Commands
 
-There are no app build, format, lint or test commands yet. The change that adds the app adds them here and in the process contract. The only code is the M0 probe core, which has one probe-only test command; the product stack stays undecided. These are the gates that run today:
+There are no app build, format, lint or test commands yet. The change that adds the app adds them here and in the process contract. The only code is the M0 probe (the signal core, the Android engine and the probe app), which has two probe-only commands; the product stack stays undecided. These are the gates that run today:
 
 | Command | Purpose |
 |---------|---------|
@@ -72,6 +72,7 @@ There are no app build, format, lint or test commands yet. The change that adds 
 | `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` | Validate dev-workflow specs |
 | `node .github/scripts/check-links.cjs` | Check that every relative Markdown link resolves |
 | `cd probe && ./gradlew :core:test` | Probe-only: run the M0 probe signal core tests on JDK 17. Not an app command; the product stack stays undecided |
+| `cd probe && ./gradlew :engine:testDebugUnitTest :engine:assembleRelease :app:assembleRelease` | Probe-only: run the M0 probe engine's JVM tests and build the engine AAR and the probe APK, on JDK 17 with the Android SDK (platform 37.0, build tools 37.0.0). Not an app command; the product stack stays undecided |
 
 ## Notes
 
