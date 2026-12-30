@@ -1,0 +1,67 @@
+# Render CPU before and after the tone tables
+
+Engineering evidence only: a desktop JVM on a Mac. These figures do not count for QN-01, QN-02 or any M0 threshold, and they say nothing about a phone.
+
+## Program
+
+`Measure.java` renders five buses, all slots at level 100, bed on, rooms alternating, in 480-frame blocks. It renders 10 s of audio as warm-up and then 60 s of audio, reads the thread CPU time with `ThreadMXBean` around the 60 s, and prints it as a percentage of one core. It calls `Bus` directly, so the mixer envelope, chirp and mute gate are not in the figure; the tones, the bed and the slot gains are.
+
+```java
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
+import quietnook.probe.core.ProbeProfile;
+import quietnook.probe.core.RoomId;
+import quietnook.probe.core.mix.Bus;
+
+/** Thread CPU of five buses (all slots at 100, bed on) rendering 60 s of audio after 10 s of warm-up. */
+public class Measure {
+    public static void main(String[] args) {
+        ProbeProfile profile = new ProbeProfile();
+        int[] levels = {100, 100, 100, 100, 100};
+        Bus[] buses = new Bus[5];
+        for (int b = 0; b < buses.length; b++) {
+            buses[b] = new Bus(profile);
+            buses[b].start(b % 2 == 0 ? RoomId.PORCH_STANDIN : RoomId.CAFE_STANDIN, levels);
+        }
+        float[] out = new float[profile.getBlockFrames()];
+        int blocksPerSecond = profile.getSampleRate() / profile.getBlockFrames();
+        double sink = render(buses, out, 10 * blocksPerSecond);
+        ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+        int seconds = 60;
+        long t0 = bean.getCurrentThreadCpuTime();
+        sink += render(buses, out, seconds * blocksPerSecond);
+        long cpu = bean.getCurrentThreadCpuTime() - t0;
+        System.out.printf("five buses: %.2f %% of one core (%d ms CPU for %d s of audio, checksum %.3f)%n",
+            100.0 * cpu / (seconds * 1e9), cpu / 1_000_000, seconds, sink);
+    }
+
+    private static double render(Bus[] buses, float[] out, int blocks) {
+        double sum = 0;
+        for (int k = 0; k < blocks; k++) {
+            for (Bus bus : buses) {
+                bus.render(out, 0, out.length);
+                sum += out[k % out.length];
+            }
+        }
+        return sum;
+    }
+}
+```
+
+## How to run it
+
+Compile `probe/core` main at each commit (for example with `cd probe && ./gradlew :core:compileKotlin`, which writes `probe/core/build/classes/kotlin/main`), copy that folder aside for each commit, then run, one JVM at a time and alternating the two commits:
+
+```sh
+java -cp <classes of the commit>:<kotlin-stdlib-2.2.10.jar> Measure.java
+```
+
+`<kotlin-stdlib-2.2.10.jar>` is the jar of `org.jetbrains.kotlin:kotlin-stdlib:2.2.10` from the Gradle cache. The JVM runs with default flags (tiered compilation, C2), unlike the C1-only test JVM.
+
+## Machine
+
+Apple M2, 8 cores, macOS, Zulu JDK 17.0.21.
+
+## Figures
+
+Pending: taken before and after in one session, alternating, several runs each, with the load average beside each run.
