@@ -23,13 +23,14 @@ Draft, revised 2026-12-30 after critique. Owner approval of M0: 2026-12-30 (D8 i
 
 ## 2. Changes, in order
 
-One change = one branch = one contract = one PR: seven PRs. This plan has no PR of its own; it travels with change 1 on `feat/probe-signal-core` under change 1's title. Every pair passes `node .github/pr-naming/standard.cjs check`.
+One change = one branch = one contract = one PR: eight PRs. This plan has no PR of its own; it travels with change 1 on `feat/probe-signal-core` under change 1's title. Every pair passes `node .github/pr-naming/standard.cjs check`.
 
 | # | Branch | PR title | Contract in one line | Checked where |
 |---|---|---|---|---|
 | 1 | `feat/probe-signal-core` | `feat(probe): add the signal core with offline render checks` | This plan and the JVM core: generated signals, five-slot mixer, retirement, mute, ceiling, level analysis ([proposal](proposal.md)) | (a), review |
-| 2 | `feat/probe-audio-service` | `feat(probe): play the core through a media service in a native activity` | AAR with AudioTrack render thread, lock-free command hand-off, Media3 `MediaSessionService`, instruments, basic event log and export; bare native Activity with the probe screen | (a), (b) smoke |
+| 2 | `feat/probe-audio-service` | `feat(probe): play the core through a media service in a native activity` | AAR with `AudioTrack` render thread, lock-free command hand-off and its two-thread test, Media3 `MediaSessionService`, instruments, event log and private export; bare platform Activity with plain Views: Play, Stop and one fixed preset | (a), (b) smoke |
 | — | Early device check | No PR | On the Owner's phone, no spending: 60 minutes locked and unplugged on speaker; underruns, process survival, clock against the Mac, allocations. A throwaway build proving an Expo SDK 58 module consumes the AAR. Engineering evidence, outside the comparison; noted in the change 3 PR | (c), not a trial |
+| 2b | `feat/probe-mix-controls` | `feat(probe): add the Compose probe screen with mix controls` | Compose probe screen (plan L5) in place of the Views screen: five level sliders, stand-in switch and mute, on screen and over adb, through the existing command ring; VI and EN strings. May run beside changes 3 and 4; merges before change 5, whose screen must match it (rule 5) | (a), (b) smoke |
 | 3 | `docs/m0-threshold-freeze` | `docs(delivery): freeze the M0 thresholds and trial protocol` | Owner-review edit of [delivery](../../../docs/delivery.md): numbers, exposure limits, matrix, equipment, Owner decisions in section 8 | Owner review |
 | 4 | `feat/probe-session-policy` | `feat(probe): add the session policy with focus, route and recovery` | JVM policy (clock, pause, checkpoint, boot rule, duck, transient and permanent loss, hold, retry) plus Android adapters, checkpoint store, exit reasons, focus-competitor test app | (a), (b) smoke |
 | 5 | `feat/probe-expo-shell` | `feat(probe): add the Expo shell over the shared engine` | Expo SDK 58 app, one local Expo module over the same AAR, same screen and remount driver, Node and lockfile pinned | (b) smoke |
@@ -53,7 +54,7 @@ Checked 2026-12-30 against the linked pages and published artifacts.
 | minSdk | 24 | Shared floor of RN 0.88.0 and Expo modules | — |
 | Build tools | 37.0.0 | RN 0.88.0 catalog; stable channel | — |
 | Media3 | 1.11.2 | [Releases](https://developer.android.com/jetpack/androidx/releases/media3); [POM](https://dl.google.com/android/maven2/androidx/media3/media3-session/1.11.2/media3-session-1.11.2.pom) needs kotlin-stdlib 2.2.10; AAR: minSdk 23, minCompileSdk 36 | — |
-| Compose | BOM chosen in change 2 | — | Not checked yet |
+| Compose | BOM chosen in change 2b | — | Not checked yet |
 | Expo SDK | 58.0.0 | [Changelog](https://expo.dev/changelog/sdk-58) (2026-10-15); SDK 59 is beta | — |
 | React Native | 0.88.x, patch from the lockfile | Expo SDK 58 pairing | Exact patch |
 | New Architecture, Hermes | Template defaults (on) | [Template properties](https://raw.githubusercontent.com/expo/expo/sdk-58/templates/expo-template-bare-minimum/android/gradle.properties) | — |

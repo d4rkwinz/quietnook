@@ -70,7 +70,7 @@
     },
     {
       "id": "core-stays-jvm-and-untouched",
-      "text": "Repository, where checked: change 1 is on main, this change does not edit probe/core, and probe/core has no Android dependency, plugin or import. Run git fetch origin first; evaluate only after change 1 has merged and this branch has merged main.",
+      "text": "Repository, where checked: change 1 is on main, this change does not edit probe/core (git diff origin/main...HEAD, which compares with the merge base, so a later core PR on main does not count), and probe/core has no Android dependency, plugin or import. Run git fetch origin first; evaluate only after change 1 has merged and this branch has merged main.",
       "verify": {
         "kind": "command",
         "run": "test -d probe/engine && test -d probe/core/src/main && git rev-parse --verify -q origin/main >/dev/null && git cat-file -e origin/main:probe/core/build.gradle.kts && git diff --quiet origin/main...HEAD -- probe/core && ! grep -rEn --exclude-dir=build --exclude-dir=.gradle --exclude-dir=.kotlin 'import android[.]|androidx[.]|com[.]android[.]|plugins[.]android' probe/core",
