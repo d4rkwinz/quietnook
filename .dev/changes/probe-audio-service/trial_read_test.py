@@ -874,6 +874,35 @@ class Cases(unittest.TestCase):
     def test_banned_run_uid_fails(self):
         self.expect(self.check(dumpsys=dump(activity=[started(103), "12-30 20:30:00:000 banning uid:10231"])), F, Hardening=F)
 
+    # Android logs "not starting piid:<n>, is banned" when it refuses the start of a player of a banned
+    # uid (PlaybackActivityMonitor.playerEvent); the coordinator's decision of 2026-12-30.
+    def test_refused_start_of_the_run_player_fails(self):
+        act = [started(103), "12-30 20:30:00:000 not starting piid:103, is banned"]
+        self.expect(self.check(dumpsys=dump(activity=act)), F, Hardening=F)
+
+    def test_refused_start_of_another_app_player_passes(self):
+        act = [started(103), started(1030, uid=10077, pid=777), "12-30 20:30:00:000 not starting piid:1030, is banned"]
+        self.expect(self.check(dumpsys=dump(activity=act)), P)
+
+    def test_refused_start_of_an_untied_player_that_may_be_the_run_cannot_pass(self):
+        act = [started(103), "12-30 20:30:00:000 not starting piid:2000, is banned"]
+        r = self.check(dumpsys=dump(activity=act))
+        self.expect(r, C, Hardening=C)
+        self.assertRegex(dict((n, v) for n, _, v in r.rows)["Hardening"], r"first: line \d+, a refused start of a banned player that no player line ties to an app")
+
+    def test_refused_start_of_an_untied_player_older_than_the_install_passes(self):
+        before = dump(players=[player(90, uid=10077, pid=777)], activity=[], now="Wed Dec 30 20:23:00 GMT+07:00 2026")
+        act = [started(103), "12-30 20:30:00:000 not starting piid:85, is banned"]
+        self.expect(self.check(dumpsys_before=before, dumpsys=dump(activity=act)), P)
+
+    def test_refused_start_of_the_run_player_in_another_form_cannot_pass(self):
+        act = [started(103), "12-30 20:30:00:000 not starting piid:103 ,is banned"]
+        self.expect(self.check(dumpsys=dump(activity=act)), C, Hardening=C)
+
+    def test_refused_start_of_the_run_player_fails_beside_an_untied_one(self):
+        act = [started(103), "12-30 20:30:00:000 not starting piid:2000, is banned", "12-30 20:30:01:000 not starting piid:103, is banned"]
+        self.expect(self.check(dumpsys=dump(activity=act)), F, Hardening=F)
+
     def test_mute_of_another_player_is_not_the_run(self):
         act = [started(103), started(1030, uid=10077, pid=777), "12-30 20:30:00:000 player piid:1030 event:muted updated source:streamVolume "]
         self.expect(self.check(dumpsys=dump(activity=act)), P)
@@ -1009,6 +1038,8 @@ class Cases(unittest.TestCase):
             "hardening line of the run": dump(OTHER_LINE, "12-30 19:46:00:009 AudioHardening playback silenced for uid:10231 near %s" % name),
             "activity line of the run": dump(OTHER_LINE, activity=[started(103), "12-30 20:24:01:000 player piid:103 mute by %s" % name]),
             "hardening line of another app": dump(OTHER_LINE, "12-30 19:46:00:009 AudioHardening playback silenced for %s" % name),
+            "banned uids heading line": dump(OTHER_LINE).replace("  banned uids:\n", "  banned uids: %s\n" % name),
+            "run player line without a mute state": dump(OTHER_LINE, players=[player(103).replace("mutedState:none", "mutedBy:" + name)]),
         }
 
     def test_no_reason_quotes_a_name_from_a_dump(self):
@@ -1017,6 +1048,10 @@ class Cases(unittest.TestCase):
                 r = self.check(dumpsys=after)
                 self.assertNotIn(name, self.printed(r), (name, where))
                 self.assertEqual(self.rows(r)["Hardening"], P if where == "hardening line of another app" else C, (name, where))
+                if where != "hardening line of another app":
+                    # The line number is the one `sed -n '<n>p'` prints: lines end at "\n" only.
+                    n = next(i for i, x in enumerate(after.split("\n"), 1) if name in x)
+                    self.assertRegex(self.hardening(r), r"\bline %d\b" % n, (name, where))
                 pid_dump = after.replace("/%d " % PID_A, "/%d " % REAL_PID).replace("/%d\n" % PID_A, "/%d\n" % REAL_PID)
                 lines, code = self.inspect(dumpsys=pid_dump)
                 self.assertNotIn(name, "\n".join(lines), (name, where))
@@ -1064,6 +1099,10 @@ class Cases(unittest.TestCase):
         two = dump(OTHER_LINE).replace("Current time: " + NOW, "Current time: " + NOW + "\nCurrent time: " + NOW)
         self.expect(self.check(dumpsys=two), C, Hardening=C)
 
+    def test_dump_before_with_only_a_new_player_line_of_the_run_pid_cannot_pass(self):
+        r = self.check(dumpsys_before=dump(players=[], activity=[started(90)], now="Wed Dec 30 20:23:00 GMT+07:00 2026"))
+        self.expect(r, C, Hardening=C)
+
     def test_dump_before_listing_a_player_of_the_run_pid_cannot_pass(self):
         r = self.check(dumpsys_before=dump(players=[player(103)], activity=[], now="Wed Dec 30 20:23:00 GMT+07:00 2026"))
         self.expect(r, C, Hardening=C)
@@ -1080,6 +1119,26 @@ class Cases(unittest.TestCase):
                 f.write(body)
         return ["--export", paths["e"], "--sample-a", paths["a"], "--sample-b", paths["b"], "--crash-before", paths["c"], "--crash-after", paths["c"],
                 "--dumpsys-audio-before", paths["x"], "--dumpsys-audio", paths["y"]]
+
+    def test_a_value_the_output_cannot_hold_prints_nothing_and_exits_3(self):
+        # A lone surrogate in a sample's state: no row is printed before the error (the oracle's N6).
+        with tempfile.TemporaryDirectory() as d:
+            paths = self.files(d, b=json.dumps(sample(T_B, state="playing\udce9")))
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                code = tr.main(["read"] + paths)
+        self.assertEqual(code, 3)
+        self.assertEqual(out.getvalue(), "")
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_dump_line_numbers_count_only_newlines(self):
+        # A form feed or U+2028 inside an earlier line does not start a line, as in sed (the oracle's N5).
+        after = dump(OTHER_LINE, "12-30 19:46:00:009 AudioHardening playback silenced for uid:10231").replace("# Stream activity", "# Stream\x0cactivity\u2028")
+        with tempfile.TemporaryDirectory() as d:
+            paths = self.files(d, y=after)
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(tr.main(["read"] + paths), 2)
+        n = next(i for i, x in enumerate(after.split("\n"), 1) if "silenced for uid:10231" in x)
+        self.assertIn("first: line %d," % n, out.getvalue())
 
     def test_infinity_in_a_sample_stops_with_exit_3(self):
         with tempfile.TemporaryDirectory() as d:

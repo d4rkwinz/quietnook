@@ -107,7 +107,7 @@ Lead decisions on the tester's review of the draft criteria, 2026-12-30 (dispatc
 - `probe/engine` (AAR): `ProbeAudioConfig`, command ring and validator, render event ring, main event queue, render loop, render session and thread, `AudioTrack` sink, periodic sampler, logger thread, Android probes, exit reasons, export schema, writer and run IDs, `SimpleBasePlayer`, `MediaSessionService`, controller, visibility, adb receiver for PLAY and STOP, export provider, manifest
 - `probe/app` (APK): platform Activity with plain Views (Play, Stop, status text), English and Vietnamese strings, data extraction rules, manifest removals
 - Root build, settings, catalog, properties, `.gitignore`, lockfiles, verification metadata
-- 34 engine JVM tests in 9 files
+- 34 engine JVM tests in 8 files
 - CI job `probe-android` and `probe/scripts/check_apk_manifest.py`
 - `trial.md`, `trial_read.py` and `trial_read_test.py`: emulator smoke setup, the early device check procedure, the reader, its unit cases and the AVD rehearsal
 - Probe-only Android build command in `.dev/project.md` and the process contract
@@ -154,7 +154,7 @@ Lead decisions on the tester's review of the draft criteria, 2026-12-30 (dispatc
 | AGP 9.2.1 with built-in Kotlin and change 1's Kotlin JVM plugin do not configure together, R8 exceeds the 1 GB heap, or the app resolves a Kotlin standard library above 2.2.x | Root build declares all plugins once; task 1.1 stops and reports to the lead |
 | The unexported service breaks Media3 (Q3) | The emulator criteria play, stop and play through the same path |
 | Android 17 silences the app without an exception | Continuity, Heard and the Hardening row fail the run |
-| A phone that wakes its screen on unplug voids every run | Unplug first, then the power button; a 2-minute unplug check before the day |
+| A phone that wakes its screen on unplug voids every run | Unplug first, wait 5 s and check that the screen is on, then the power button (the last screen-off counts); a 2-minute unplug check before the day |
 | Locked playback underruns or the vendor kills the service | That is the trial's question; the plan's stop rule applies |
 | A personal phone's logs or settings are exposed or left changed | Only the probe's own log lines are kept; the two `dumpsys audio` files are read by the reader for the dump time, the players, the banned uids, the playback activity log and the hardening log, no reason quotes their text (only a line number and the kind of problem), and they are deleted after the reading; every changed setting is recorded and restored, Do Not Disturb to its recorded mode; files stay outside the repository |
 | The wrong APK reaches the phone | Built locally from a clean head; SHA-256 recorded at build and compared before every install |

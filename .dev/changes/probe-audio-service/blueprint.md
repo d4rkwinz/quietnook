@@ -284,7 +284,7 @@ Signing: the release build type uses `signingConfigs.getByName("debug")`. AGP cr
 | The unexported service breaks Media3 | The emulator criteria play, stop and play through it; if they fail, a new rev exports it with the one action (Q3) |
 | Android 17 silences the app without an exception | The trial fails on an `AudioHardening` entry, on missing frames, or when the Owner does not hear it after the run |
 | Underruns or a killed process when locked | That is the trial's question; the plan's stop rule applies |
-| A phone that wakes on unplug voids every run | The Owner unplugs first and presses power after; a 2-minute unplug check before the run |
+| A phone that wakes on unplug voids every run | The Owner unplugs first, waits 5 s and checks that the screen is on, then presses power (the last screen-off counts); a 2-minute unplug check before the run |
 | Commands missing on an older phone | Every command in trial.md has an on-screen fallback |
 | A personal phone's logs or settings are exposed or left changed | Only the probe's own log lines are collected; every changed setting is recorded and restored, Do Not Disturb to its recorded mode; files stay outside the repository |
 | R8 exceeds the 1 GB heap | Stop and report; R8 stays on |

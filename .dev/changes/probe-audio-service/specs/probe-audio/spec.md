@@ -218,12 +218,16 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN Hardening reports Can't check yet, never Pass, unless the dump after the run shows a mute of the run, which reports Fail
 
 #### Scenario: A clock change during the run cannot pass
-- WHEN the phone's clock minus the Mac's clock, written at 3.2 and at 3.9 of `trial.md`, changed by more than 60 s, or the phone's time zone changed
-- THEN Hardening and the run are written as Can't check yet, whatever the reader prints, because the dump time rule subtracts two local times and the files hold no steady clock to check them against
+- WHEN the phone's clock minus the Mac's clock, written at 3.2 and at 3.9 of `trial.md`, moved by more than 5 s, or the phone's time zone changed
+- THEN the sheet writes a Hardening Pass as Can't check yet and the run cannot be a Pass; a Fail of any row stays a Fail. This is a rule of the sheet, not of the reader, applied on the phone and in the AVD rehearsal alike, because the dump time rule subtracts two local times and the files hold no steady clock to check them against
 
 #### Scenario: A mute without a hardening entry still fails
-- WHEN the run's player is listed with a mute state other than none, or the playback activity log holds a mute event of a run player from any source or a call mute of it, or the run's uid is in a `banning uid:` line or in the `banned uids:` list, with no AudioHardening entry
+- WHEN the run's player is listed with a mute state other than none, or the playback activity log holds a mute event of a run player from any source or a call mute of it, or the run's uid is in a `banning uid:` line or in the `banned uids:` list, or the playback activity log holds `not starting piid:<n>, is banned` for a run player, with no AudioHardening entry
 - THEN Hardening reports Fail
+
+#### Scenario: A refused start that may be the run's cannot pass
+- WHEN the playback activity log of the dump after the run holds `not starting piid:<n>, is banned` for a piid that no player line of either dump ties to an app
+- THEN Hardening reports Can't check yet when the piid is above every piid of the dump before the install, and does not read the line when the piid is at or below them or belongs to another app's player
 
 #### Scenario: Below Android 17 a mute is not judged
 - WHEN the device record says an SDK below 37
@@ -242,12 +246,12 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN the row that needs it reports Can't check yet and says that it cannot read the form, never Pass, and never Fail by itself: a readable mute of the run in the same dump still reports Fail; an entry of another app in a form the reader does not know is counted in the value and not read
 
 #### Scenario: No text of a dump is printed
-- WHEN the reader or `inspect` gives a reason about a line of a `dumpsys audio` file or of the export
-- THEN the reason gives the file, the section, the line number and the kind of problem and no text of the line, and no line the reader prints holds a control character, so no value starts a line of its own
+- WHEN `read` or `inspect` gives a reason about a line of a `dumpsys audio` file or of the export
+- THEN no reason quotes the line; a reason about a dump gives only the file, the section, the line number, counted at line feeds only as `sed` counts, and the kind of problem; and no line that `read` or `inspect` prints holds a control character, so no value starts a line of its own
 
 #### Scenario: A value the reader cannot handle gives no result
-- WHEN an input file holds a value the reader cannot handle, such as `Infinity` in a sample
-- THEN the reader prints only the kind of error, no traceback, no path and no RUN line, and exits 3
+- WHEN an input file holds a value that `read` or `inspect` cannot handle, such as `Infinity` in a sample or a value the output cannot hold
+- THEN it prints only the kind of error, nothing before it, no traceback, no path and no RUN line, and exits 3
 
 #### Scenario: Dropped records leave the window unproven
 - WHEN sample A, sample B or the export counts a dropped record
@@ -291,7 +295,7 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The reader's cases pass without a device
 - WHEN `trial_read_test.py` runs under `python3 -I`
-- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, banned uids, mixed-up dump, dump time, unknown-form, no-quoted-text, odd-value, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, banned uids, refused start, mixed-up dump, dump time, unknown-form, no-quoted-text, odd-value, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
 
 #### Scenario: A broken reader fails its cases
 - WHEN a copy of the reader passes every row, skips the export's run ID check or skips the zero-sample rule

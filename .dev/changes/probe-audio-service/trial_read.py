@@ -64,10 +64,13 @@ NEW_PLAYER = re.compile(r"\bnew player piid:(\d+) uid/pid:(\d+)/(\d+) ")
 MUTE_EVENT = re.compile(r"\bplayer piid:(\d+) event:muted updated source:(.*)$")
 CALL_MUTE = re.compile(r"\bcall: muting piid:(\d+)\b")
 BAN = re.compile(r"(?<!un)banning uid:(\d+)\b")
+# Android refuses the start of a player whose uid is banned and logs it in the playback activity log.
+REFUSED_START = re.compile(r"\bnot starting piid:(\d+), is banned\b")
 MUTED_STATE = re.compile(r"\bmutedState:(.*?)(?:\s+FormatInfo|$)")
 UNMUTE = re.compile(r"\bcall: unmuting piid:\d+")
 # The list of banned uids under the players (Android pauses the players of a banned uid). Android
-# logs "banning uid:" only in debug builds; a normal phone shows a ban in this list.
+# logs "banning uid:" only in debug builds; a normal phone shows a ban in this list and, when a
+# player of that uid tries to start, in a "not starting piid:<n>, is banned" line (REFUSED_START).
 BANNED_HEADING = "banned uids:"
 # The dump's own time near its top (java.util.Date: "Wed Dec 30 20:25:23 GMT+07:00 2026") and the
 # time of a playback activity line ("12-30 20:23:59:845 ..."), both in the phone's local time.
@@ -174,7 +177,9 @@ class Dump(object):
         if not text or not text.strip():
             self.problem = "missing or empty"
             return
-        lines = [x.rstrip() for x in text.replace("\r", "").splitlines()]
+        # Lines end at "\n" only, as `sed -n '<n>p'` counts them, so a reason's line number is the
+        # line sed prints (splitlines() would also end a line at a form feed, U+2028 and others).
+        lines = [x.rstrip() for x in text.replace("\r", "").split("\n")]
         # read_dump() keeps a byte that is not UTF-8 as a lone surrogate, so it can be found here.
         bad = next((i for i, x in enumerate(lines) if any("\udc80" <= ch <= "\udcff" for ch in x)), None)
         if bad is not None:
@@ -291,6 +296,12 @@ class DumpPair(object):
         uids = set(p[1] for p in mine) | set(int(m.group(2)) for m, _ in begun)
         piids = set(p[0] for p in mine) | set(int(m.group(1)) for m, _ in begun)
         self.mine, self.uids, self.piids = mine, uids, piids
+        # Every piid tied to a player in either dump, and the highest piid of the dump before the
+        # install: Android numbers players upwards, so a piid at or below it is not the run's.
+        new_piids = [int(m.group(1)) for d in (after, before) for m in (NEW_PLAYER.search(x) for x in d.activity) if m]
+        known = set(p[0] for d in (after, before) for p in d.players) | set(new_piids)
+        before_piids = [p[0] for p in before.players] + [int(m.group(1)) for m in (NEW_PLAYER.search(x) for x in before.activity) if m]
+        before_max = max(before_piids) if before_piids else None
         # Hardening log: only lines the dump before the install did not hold count (each carries
         # its own time to the millisecond). A line is the run's when it names the package or the
         # run's uid; "would be" lines report a step Android did not take, the others it took.
@@ -311,7 +322,8 @@ class DumpPair(object):
         # The run's player line under players: shows its mute state now ("mutedState:none" when
         # it plays unmuted). The playback activity log shows every mute of the run's players,
         # from any source, with or without a hardening line; "source:none" and "call: unmuting"
-        # are unmutes. The banned uids list shows a ban of the run's uid.
+        # are unmutes. The banned uids list shows a ban of the run's uid, and "not starting piid:<n>,
+        # is banned" a start of the run's player that Android refused.
         for p in mine:
             m = MUTED_STATE.search(p[3])
             state = m.group(1).split() if m else []
@@ -328,11 +340,13 @@ class DumpPair(object):
                 elif src != ["none"]:
                     self.muted.append(x)
                 continue
-            c, b = CALL_MUTE.search(x), BAN.search(x)
-            if (c and int(c.group(1)) in piids) or (b and int(b.group(1)) in uids):
+            c, b, s = CALL_MUTE.search(x), BAN.search(x), REFUSED_START.search(x)
+            if (c and int(c.group(1)) in piids) or (b and int(b.group(1)) in uids) or (s and int(s.group(1)) in piids):
                 self.muted.append(x)
-            elif "mut" in x and not UNMUTE.search(x) and any(re.search(r"\bpiid:%d\b" % q, x) for q in piids):
-                self.unread.append((n, "a playback activity line about a mute of the run's player in a form the reader does not know"))
+            elif s and int(s.group(1)) not in known and (before_max is None or int(s.group(1)) > before_max):
+                self.unread.append((n, "a refused start of a banned player that no player line ties to an app, which may be the run's"))
+            elif ("mut" in x or "banned" in x) and not UNMUTE.search(x) and any(re.search(r"\bpiid:%d\b" % q, x) for q in piids):
+                self.unread.append((n, "a playback activity line about a mute or a ban of the run's player in a form the reader does not know"))
         for u in sorted(uids & set(after.banned)):
             self.muted.append("banned uids: %d" % u)
         # Each file must be of its moment: the dump after the run (3.9, before Stop) lists the
@@ -835,7 +849,7 @@ def read_dump(path):
     if path is None:
         return None
     try:
-        with open(path, errors="surrogateescape") as f:
+        with open(path, errors="surrogateescape", newline="") as f:  # newline="": no line end is changed
             return f.read()
     except OSError:
         return None
@@ -891,28 +905,31 @@ def main(argv):
         if args.cmd == "inspect":
             lines, code = inspect(read_text(args.export), read_json(args.sample_a), read_json(args.sample_b), read_text(args.crash_before),
                                   read_text(args.crash_after), read_dump(args.dumpsys_audio_before), read_dump(args.dumpsys_audio))
-            for x in lines:
-                sys.stdout.write(x + "\n")
-            return code
-        reading = evaluate(
-            export_text=read_text(args.export),
-            sample_a=read_json(args.sample_a),
-            sample_b=read_json(args.sample_b),
-            heard_before=args.heard_before,
-            heard_after=args.heard_after,
-            crash_before=read_text(args.crash_before),
-            crash_after=read_text(args.crash_after),
-            dumpsys=read_dump(args.dumpsys_audio),
-            min_window=args.min_window,
-            dumpsys_before=read_dump(args.dumpsys_audio_before),
-        )
+            out = sys.stdout
+        else:
+            reading = evaluate(
+                export_text=read_text(args.export),
+                sample_a=read_json(args.sample_a),
+                sample_b=read_json(args.sample_b),
+                heard_before=args.heard_before,
+                heard_after=args.heard_after,
+                crash_before=read_text(args.crash_before),
+                crash_after=read_text(args.crash_after),
+                dumpsys=read_dump(args.dumpsys_audio),
+                min_window=args.min_window,
+                dumpsys_before=read_dump(args.dumpsys_audio_before),
+            )
+            lines, code = reading.lines(), reading.code
+            out = sys.stderr if code == USAGE else sys.stdout
+        # Every line is encoded before the first is written, so a value the output cannot hold
+        # (a lone surrogate in a sample, for example) stops here, with nothing printed.
+        text = "".join(x + "\n" for x in lines)
+        text.encode(out.encoding or "utf-8", out.errors or "strict")
     except Exception as e:  # noqa: BLE001 - every unexpected input ends the same way
         sys.stderr.write("trial_read: cannot read a value in the input files (%s); no result\n" % type(e).__name__)
         return USAGE
-    out = sys.stderr if reading.code == USAGE else sys.stdout
-    for line in reading.lines():
-        out.write(line + "\n")
-    return reading.code
+    out.write(text)
+    return code
 
 
 if __name__ == "__main__":
