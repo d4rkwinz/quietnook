@@ -1,6 +1,6 @@
 # Proposal: Probe signal core with offline render checks
 
-**Status**: draft
+**Status**: approved
 
 ## Summary
 
