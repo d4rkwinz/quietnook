@@ -71,7 +71,7 @@ The system SHALL hold five slots per bus, indexes 0 to 4, each with one generato
 - THEN the call fails with `IllegalArgumentException` and the mix is unchanged
 
 ### Requirement: Room switch retires the outgoing bus
-The system SHALL start in the porch stand-in at full envelope from frame 0, and switch room stand-ins by fading in the incoming bus and fading out the outgoing bus within the declared retirement interval, with linear envelopes whose sum stays at or below 1, the outgoing gain ending at exactly 0.0 and the incoming gain at exactly 1.0, then return the outgoing bus to the preallocated pool, so that exactly one bus is active after the interval that follows the final switch. A bus taken from the pool resets its generators, seeded noise included, at its start frame.
+The system SHALL start in the porch stand-in at full envelope from frame 0, and switch room stand-ins by fading in the incoming bus and fading out the outgoing bus within the declared retirement interval, with linear envelopes whose sum stays at or below 1, the outgoing gain ending at exactly 0.0 and the incoming gain at exactly 1.0, then return the outgoing bus to the preallocated pool, so that exactly one bus is active once the retirement interval has passed, counted from the start of the last incoming bus; a request that waited for a free bus starts its bus later than its switch call. A bus taken from the pool resets its generators, seeded noise included, at its start frame.
 
 #### Scenario: Single switch without bed
 - WHEN `bedEnabled` is false and the mixer switches from porch to café stand-in
