@@ -20,6 +20,7 @@ import quietnook.probe.engine.render.RenderLoop
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -199,11 +200,20 @@ class RenderLoopTest {
         var before = 0L
         var after = 0L
         var blocks = 0
+        // Commands sent so far. The core Mixer renders 10 s of blocks in a fraction of a second,
+        // so the render thread waits on every other block until one more command was sent (at
+        // most 20 ms, spinning on a primitive: no allocation). Commands then reach every part of
+        // the run, however fast the Mixer is.
+        val sent = AtomicLong()
         // The sink measures the render thread's own allocation between two block boundaries.
         val sink = object : AudioSink {
             override fun write(buf: FloatArray, off: Int, frames: Int): Int {
                 if (frames == ProbeAudioConfig.BLOCK_FRAMES) {
                     blocks++
+                    if (blocks % 2 == 0) {
+                        val deadline = System.nanoTime() + 20_000_000L
+                        while (sent.get() < blocks / 2 && System.nanoTime() < deadline) Thread.onSpinWait()
+                    }
                     if (blocks == warmBlocks) {
                         readCost = Alloc.readCost()
                         before = Alloc.current()
@@ -236,9 +246,9 @@ class RenderLoopTest {
                 2 -> queue.offer(Op.MUTE, (i / 4 % 2).toLong(), 0, i.toLong(), 0)
                 else -> queue.offer(Op.LEVEL, 0, 64, i.toLong(), 0)
             }
-            if (ok) i++
+            if (ok) sent.set((++i).toLong())
             ring.drain(drained, Int.MAX_VALUE)
-            Thread.sleep(2)
+            if (ok) Thread.yield() else Thread.sleep(1)
         }
         render.join()
         ring.drain(drained, Int.MAX_VALUE)
