@@ -1,6 +1,6 @@
 # QuietNook asset register
 
-Historical prototype (excluded from this edition), reviewed 2026-12-29. Decoded image payloads in document order, SHA-256.
+Historical prototype (excluded from this repository), reviewed 2026-12-29. Decoded image payloads in document order, SHA-256.
 
 | Asset | Format, dimensions, bytes | Digest |
 |---|---|---|
