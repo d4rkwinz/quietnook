@@ -174,12 +174,12 @@ The tester SHALL build the release APK once per evaluated head that needs the em
 The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass, and zero samples in the window is never a pass. A reader script in the change folder SHALL compute every result from files the run collected: the export, the host samples, the crash logs before and after, and the `dumpsys audio` files before the install and after the run. It SHALL take the SDK level and the media volume from the export and SHALL take no typed value that a collected file can give; the only typed inputs are the Owner's two listening answers. It SHALL end with one line `RUN: Pass`, `RUN: Fail` or `RUN: Can't check yet` and exit 0, 1 or 2 to match. A unit test script beside it SHALL prove the reader's results on in-memory cases. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
 
 #### Scenario: A silent or stalled run fails
-- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second (on the emulator only, the corrected rate of the scenario below), an underrun is counted in the window or between samples A and B, two consecutive per-second samples are more than 2 s apart while the process is unchanged, a write error or a loop end is logged between the samples, a render peak in the window is below −60 dBFS, the status underrun count changes between samples A and B, Android muted the run on Android 17 (a new AudioHardening entry naming the package or the run's uid that reports a step taken, the run's player listed with a mute state, or a mute event of the run's player in the playback activity log, from any source), the crash log names the package a different number of times after the run than before, or the Owner does not hear the probe after the run while it reports playing
+- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second (on the emulator only, the corrected rate of the scenario below), an underrun is counted in the window or between samples A and B, two consecutive per-second samples are more than 2 s apart while the process is unchanged, a write error or a loop end is logged between the samples, a render peak in the window is below −60 dBFS, two render peaks of the window (or a window edge and the nearest one) are more than 10 s apart while the process is unchanged, the status underrun count changes between samples A and B, Android muted the run on Android 17 (a new AudioHardening entry naming the package or the run's uid that reports a step taken, the run's player listed with a mute state, or a mute event of the run's player in the playback activity log, from any source), the crash log names the package a different number of times after the run than before, or the Owner answers that the probe was not heard, before or after the window, while the status said playing
 - THEN the reader reports Fail for that result
 
 #### Scenario: Zero samples in the window is never a pass
-- WHEN the window holds fewer than ⌈0.99 × floor(W1 − W0 − 10 s)⌉ state samples or underrun samples, or the first or last of them is more than 2 s from the window's edges
-- THEN each row that reads window samples reports Fail when sample B has the run ID and PID of sample A, and Can't check yet otherwise
+- WHEN the window holds fewer than ⌈0.99 × floor(W1 − W0 − 10 s)⌉ state samples or underrun samples, and at least 1, or the first or last of them is more than 2 s from the window's edges
+- THEN each row that reads window samples reports Fail when sample B has the run ID and PID of sample A, and Can't check yet otherwise, except Window, which reports Can't check yet when a record was dropped; Survival and Underruns still report Fail then
 
 #### Scenario: The emulator's audio clock corrects Continuity on the emulator only
 - WHEN both samples say `target` emulator, the export's own device record names an emulator image (manufacturer `Google`, model `sdk_gphone(64)?_(arm64|x86_64|x86)`), Underruns reads Pass, and the first and last valid timestamps of the window are at least 180 s apart with an audio clock error e of at most 0.5 %
@@ -198,8 +198,12 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN it exits 3, writes no file and leaves an existing file unchanged
 
 #### Scenario: Hardening reads complete dumps only
-- WHEN either `dumpsys audio` file on Android 17 is missing, empty, lacks the `## Hardening enforcement`, `# Native state caching`, `players:`, `banned uids:` or `### Playback activity` line or holds one twice, or holds a dump timeout
-- THEN Hardening reports Can't check yet
+- WHEN either `dumpsys audio` file on Android 17, the dump before the install included, is missing, empty, not UTF-8 text, lacks the `## Hardening enforcement`, `# Native state caching`, `players:`, `banned uids:` or `### Playback activity` line or holds one twice, holds `## Hardening enforcement` after `# Native state caching`, or holds a dump timeout
+- THEN Hardening reports Can't check yet, even when the dump after the run holds a mute line of the probe
+
+#### Scenario: A readable mute fails before any reason to wait
+- WHEN the dump after the run shows a mute of the run that the reader can read, and the pair is otherwise readable but gives another reason to wait (a line of the run it cannot read, no readable `Current time`, a dump taken before the window ended, a full log, a lost player start, a dump of the wrong moment)
+- THEN Hardening reports Fail; only a pair that cannot be read at all (a file missing, empty, cut short, not UTF-8 text or incomplete, the two files identical, an unknown line under `players:`, or a banned uids list the reader cannot read) reports Can't check yet before a mute is looked for
 
 #### Scenario: Identical dumps cannot pass or fail
 - WHEN the two `dumpsys audio` files are identical
@@ -210,8 +214,12 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN Hardening reports Can't check yet, never Pass, unless the dump after the run shows a mute of the run, which reports Fail
 
 #### Scenario: The dump after the run is of the end of the window
-- WHEN the time from the `new player` line of the run's listed player to the `Current time` line of the dump after the run is shorter than the time from the export's last track record before W0 to W1, less 2 s, or the dump has no `Current time` line the reader can read, or no window is found
+- WHEN the time from the `new player` line of the run's listed player to the `Current time` line of the dump after the run is shorter than the time from the export's last track record before W0 to W1, less 2 s, or the dump has no `Current time` line the reader can read, or two of them, or no window is found
 - THEN Hardening reports Can't check yet, never Pass, unless the dump after the run shows a mute of the run, which reports Fail
+
+#### Scenario: A clock change during the run cannot pass
+- WHEN the phone's clock minus the Mac's clock, written at 3.2 and at 3.9 of `trial.md`, changed by more than 60 s, or the phone's time zone changed
+- THEN Hardening and the run are written as Can't check yet, whatever the reader prints, because the dump time rule subtracts two local times and the files hold no steady clock to check them against
 
 #### Scenario: A mute without a hardening entry still fails
 - WHEN the run's player is listed with a mute state other than none, or the playback activity log holds a mute event of a run player from any source or a call mute of it, or the run's uid is in a `banning uid:` line or in the `banned uids:` list, with no AudioHardening entry
@@ -227,15 +235,19 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: A log that may have lost the run's entries cannot pass
 - WHEN the hardening log of the dump after the run holds 50 entries and shares none with the dump before the install, or the playback activity log no longer holds the start of a listed run player
-- THEN Hardening reports Can't check yet
+- THEN Hardening reports Can't check yet, unless the dump after the run shows a readable mute of the run, which reports Fail
 
-#### Scenario: A form the reader does not know cannot pass or fail
-- WHEN a file holds a form the reader does not know: a heading missing or twice, a player line, a mute line, a banned uids list or an entry of the run it cannot parse
-- THEN the row that needs it reports Can't check yet and says that it cannot read the form, never Pass and never Fail; an entry of another app in a form the reader does not know is not read
+#### Scenario: A form the reader does not know cannot pass
+- WHEN a file holds a form the reader does not know: a heading missing or twice, a player line, a mute line, a banned uids list or an entry of the run it cannot parse; an unknown hardening entry is the run's when it holds the package or the run's uid as a whole number in any notation, and a longer number holding the uid does not count
+- THEN the row that needs it reports Can't check yet and says that it cannot read the form, never Pass, and never Fail by itself: a readable mute of the run in the same dump still reports Fail; an entry of another app in a form the reader does not know is counted in the value and not read
 
-#### Scenario: The reader names no other app
-- WHEN the reader or `inspect` quotes a line of a `dumpsys audio` file in a reason
-- THEN every dotted name in it other than the probe's package reads `<app>`, and no line the reader prints holds a control character, so no value starts a line of its own
+#### Scenario: No text of a dump is printed
+- WHEN the reader or `inspect` gives a reason about a line of a `dumpsys audio` file or of the export
+- THEN the reason gives the file, the section, the line number and the kind of problem and no text of the line, and no line the reader prints holds a control character, so no value starts a line of its own
+
+#### Scenario: A value the reader cannot handle gives no result
+- WHEN an input file holds a value the reader cannot handle, such as `Infinity` in a sample
+- THEN the reader prints only the kind of error, no traceback, no path and no RUN line, and exits 3
 
 #### Scenario: Dropped records leave the window unproven
 - WHEN sample A, sample B or the export counts a dropped record
@@ -246,15 +258,23 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN it prints which files it can read and the reason for each it cannot, including each reason that would leave Hardening at Can't check yet, no result row and no RUN line, takes no `--min-window`, and exits 0 when every file is readable and 2 otherwise; an unknown entry of another app is counted and does not make it exit 2
 
 #### Scenario: A phone below Android 10 cannot pass
-- WHEN the device record says an SDK below 29, where the foreground service type cannot be read
-- THEN Survival cannot report Pass and the reader prints that the trial needs Android 10 or later
+- WHEN the device record says an SDK below 29, where the foreground service type cannot be read, or the export has no device record
+- THEN Survival cannot report Pass, and below SDK 29 the reader prints that the trial needs Android 10 or later
+
+#### Scenario: An unknown underrun count cannot pass
+- WHEN the status underrun count of sample A or sample B is missing or −1
+- THEN Underruns cannot report Pass
+
+#### Scenario: The audio clock needs most of the hour
+- WHEN the window holds fewer than two valid timestamps 3 000 s apart
+- THEN Audio clock reports Can't check yet; otherwise it reports Pass when the audio clock drifts at most 1 s per hour against the phone's clock, and Fail beyond
 
 #### Scenario: An export of another run cannot pass
 - WHEN the export's header names another run ID than sample A
 - THEN the reader prints "export is of another run", and no row that reads the export reports Pass
 
 #### Scenario: A missing input cannot pass
-- WHEN a listening answer is missing, or the device record says SDK 37 or above and the `dumpsys audio` file is missing or empty, or a crash log file is missing
+- WHEN a listening answer is missing, or the device record says SDK 37 or above and either `dumpsys audio` file, before the install or after the run, is missing or empty, or a crash log file is missing
 - THEN the row that needs it reports Can't check yet, and the RUN line is not Pass
 
 #### Scenario: The reader prints one run result
@@ -271,7 +291,7 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The reader's cases pass without a device
 - WHEN `trial_read_test.py` runs under `python3 -I`
-- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, banned uids, mixed-up dump, dump time, unknown-form, other-app name, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, banned uids, mixed-up dump, dump time, unknown-form, no-quoted-text, odd-value, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
 
 #### Scenario: A broken reader fails its cases
 - WHEN a copy of the reader passes every row, skips the export's run ID check or skips the zero-sample rule

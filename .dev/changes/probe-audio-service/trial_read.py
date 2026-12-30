@@ -66,8 +66,8 @@ CALL_MUTE = re.compile(r"\bcall: muting piid:(\d+)\b")
 BAN = re.compile(r"(?<!un)banning uid:(\d+)\b")
 MUTED_STATE = re.compile(r"\bmutedState:(.*?)(?:\s+FormatInfo|$)")
 UNMUTE = re.compile(r"\bcall: unmuting piid:\d+")
-# The list of banned uids under the players (a banned player is paused and muted). Android logs
-# "banning uid:" only in debug builds, so a normal phone shows a ban only in this list.
+# The list of banned uids under the players (Android pauses the players of a banned uid). Android
+# logs "banning uid:" only in debug builds; a normal phone shows a ban in this list.
 BANNED_HEADING = "banned uids:"
 # The dump's own time near its top (java.util.Date: "Wed Dec 30 20:25:23 GMT+07:00 2026") and the
 # time of a playback activity line ("12-30 20:23:59:845 ..."), both in the phone's local time.
@@ -75,9 +75,8 @@ CURRENT_TIME = re.compile(r"Current time: [A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2
 LOG_TIME = re.compile(r"(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}):(\d{3}) ")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DUMP_AFTER_W1_SLACK_S = 2  # the dump after the run must come at or after W1, less 2 s (whole seconds in Current time)
-# What the reader may print of a dump line: each dotted name other than the probe's package reads
-# <app>, so no other app is named, and no control character is printed.
-APP_NAME = re.compile(r"\b[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)+")
+# The reader never prints text from a dump: a reason gives the file, the section, the line number
+# and the kind of problem, so the Owner looks at that line on the Mac and decides what to share.
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
@@ -85,10 +84,6 @@ def clean(x):
     """A line as the reader prints it: each control character reads ?, so no value can start a line."""
     return CONTROL.sub("?", x)
 
-
-def shown(x, width):
-    """A dump line as the reader may print it: no app other than the probe named, no control character."""
-    return clean(APP_NAME.sub(lambda m: m.group(0) if m.group(0) == PKG else "<app>", x))[:width]
 
 
 class Reading(object):
@@ -164,19 +159,27 @@ def names_emulator(dev):
 class Dump(object):
     """What the reader takes from one `dumpsys audio` file, or why it cannot read it (`problem`).
 
-    hardening: the lines of the hardening log; players: (piid, uid, pid) listed under players:;
-    activity: the lines of the playback activity log; banned: the banned uids; now: the dump's
-    Current time, or None. A form the reader does not know is a problem, never an empty section.
+    hardening: the lines of the hardening log, and at_hardening their line numbers; players:
+    (piid, uid, pid, line, line number) listed under players:; activity and at_activity: the
+    lines of the playback activity log and their line numbers; banned: the banned uids; now: the
+    dump's Current time, or None. A form the reader does not know is a problem, never an empty
+    section. A problem names a line by its number, never by its text.
     """
 
     def __init__(self, text):
         self.problem = None
         self.hardening, self.players, self.activity, self.banned = [], [], [], []
+        self.at_hardening, self.at_activity = [], []
         self.now = None
         if not text or not text.strip():
             self.problem = "missing or empty"
             return
         lines = [x.rstrip() for x in text.replace("\r", "").splitlines()]
+        # read_dump() keeps a byte that is not UTF-8 as a lone surrogate, so it can be found here.
+        bad = next((i for i, x in enumerate(lines) if any("\udc80" <= ch <= "\udcff" for ch in x)), None)
+        if bad is not None:
+            self.problem = "not UTF-8 text (line %d)" % (bad + 1)
+            return
         if any("DUMP TIMEOUT" in x for x in lines):
             self.problem = "cut short (DUMP TIMEOUT)"
             return
@@ -192,39 +195,43 @@ class Dump(object):
             return
 
         def section(i):
+            """The lines after heading i up to a blank line or a heading, with their line numbers (from 1)."""
             out = []
-            for x in lines[i + 1:]:
+            for n, x in enumerate(lines[i + 1:], i + 2):
                 if not x.strip() or x.lstrip().startswith("#"):
                     break
-                out.append(x.strip())
+                out.append((n, x.strip()))
             return out
 
-        self.hardening = section(at[DUMPSYS_HEADINGS[0]])
-        self.activity = section(at[ACTIVITY_HEADING])
-        for x in section(at[PLAYERS_HEADING]):
+        h = section(at[DUMPSYS_HEADINGS[0]])
+        self.at_hardening, self.hardening = [n for n, _ in h], [x for _, x in h]
+        a = section(at[ACTIVITY_HEADING])
+        self.at_activity, self.activity = [n for n, _ in a], [x for _, x in a]
+        for n, x in section(at[PLAYERS_HEADING]):
             m = PLAYER_LINE.search(x)
             if m is None:
-                self.problem = "cannot read this form: a line under players: is %r" % shown(x, 80)
+                self.problem = "cannot read this form: line %d under players: is not a player line the reader knows" % n
                 return
-            self.players.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), x))
+            self.players.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), x, n))
         # banned uids: the uids follow on the heading line or on the next lines, up to the next heading.
         found = [i for i, x in enumerate(lines) if x.strip().startswith(BANNED_HEADING)]
         if len(found) != 1:
             self.problem = "cannot read this form: the heading %r is there %d times, not once" % (BANNED_HEADING, len(found))
             return
-        held = [lines[found[0]].strip()[len(BANNED_HEADING):]]
-        for x in lines[found[0] + 1:]:
+        held = [(found[0] + 1, lines[found[0]].strip()[len(BANNED_HEADING):])]
+        for n, x in enumerate(lines[found[0] + 1:], found[0] + 2):
             if x.strip() and not re.fullmatch(r"[\d\s]+", x):
                 if not (x.endswith(":") or x.lstrip().startswith("#")):  # only a heading may end the uids
-                    self.problem = "cannot read this form: after the banned uids comes %r" % shown(x, 60)
+                    self.problem = "cannot read this form: line %d, after the banned uids list, is not a heading" % n
                     return
                 break
-            held.append(x)
-        for token in " ".join(held).split():
-            if not token.isdigit():
-                self.problem = "cannot read this form: the banned uids hold %r" % shown(token, 40)
-                return
-            self.banned.append(int(token))
+            held.append((n, x))
+        for n, x in held:
+            for token in x.split():
+                if not token.isdigit():
+                    self.problem = "cannot read this form: line %d of the banned uids list holds something other than numbers" % n
+                    return
+                self.banned.append(int(token))
         # Current time: read here, judged by the Hardening row (a missing time cannot read Pass there).
         times = [x.strip() for x in lines if x.strip().startswith("Current time:")]
         m = CURRENT_TIME.fullmatch(times[0]) if len(times) == 1 else None
@@ -252,8 +259,9 @@ class Dump(object):
 class DumpPair(object):
     """The dump before the install and the dump after the run, read for the run's process `pid`.
 
-    problem: why the pair cannot be read at all. Otherwise acted, reported, unread and muted hold
-    the lines of the run; waits holds, in order, why Hardening cannot read Pass when nothing of the
+    problem: why the pair cannot be read at all. Otherwise acted, reported and muted hold the lines
+    of the run, and unread holds (line number, what it is) of each line of the run the reader cannot
+    read; waits holds, in order, why Hardening cannot read Pass when nothing of the
     run is muted; elapsed is the time in seconds from the start of the run's listed player to the
     dump after the run (both in the dump's local time), or None.
     """
@@ -286,13 +294,14 @@ class DumpPair(object):
         # Hardening log: only lines the dump before the install did not hold count (each carries
         # its own time to the millisecond). A line is the run's when it names the package or the
         # run's uid; "would be" lines report a step Android did not take, the others it took.
-        # Lines of other apps in a form the reader does not know are counted only.
+        # A line in a form the reader does not know is the run's when it holds the package or the
+        # run's uid as a whole number, in any notation; lines of other apps are counted only.
         old = self.old = set(before.hardening)
-        for x in (x for x in after.hardening if x not in old):
+        for n, x in ((n, x) for n, x in zip(after.at_hardening, after.hardening) if x not in old):
             m = HARDENING_FORM.search(x)
             if m is None:
-                if PKG in x or any("(%d)" % u in x for u in uids):
-                    self.unread.append(x)
+                if PKG in x or any(re.search(r"(?<![0-9])%d(?![0-9])" % u, x) for u in uids):
+                    self.unread.append((n, "a hardening log line of the run in a form the reader does not know"))
                 else:
                     self.others += 1
                 continue
@@ -307,15 +316,15 @@ class DumpPair(object):
             m = MUTED_STATE.search(p[3])
             state = m.group(1).split() if m else []
             if not state:
-                self.unread.append(p[3])
+                self.unread.append((p[4], "the run's player line under players: without a mute state the reader can read"))
             elif state != ["none"]:
                 self.muted.append(p[3])
-        for x in after.activity:
+        for n, x in zip(after.at_activity, after.activity):
             m = MUTE_EVENT.search(x)
             if m and int(m.group(1)) in piids:
                 src = m.group(2).split()
                 if not src:
-                    self.unread.append(x)
+                    self.unread.append((n, "a mute event of the run's player without a source"))
                 elif src != ["none"]:
                     self.muted.append(x)
                 continue
@@ -323,7 +332,7 @@ class DumpPair(object):
             if (c and int(c.group(1)) in piids) or (b and int(b.group(1)) in uids):
                 self.muted.append(x)
             elif "mut" in x and not UNMUTE.search(x) and any(re.search(r"\bpiid:%d\b" % q, x) for q in piids):
-                self.unread.append(x)
+                self.unread.append((n, "a playback activity line about a mute of the run's player in a form the reader does not know"))
         for u in sorted(uids & set(after.banned)):
             self.muted.append("banned uids: %d" % u)
         # Each file must be of its moment: the dump after the run (3.9, before Stop) lists the
@@ -333,7 +342,7 @@ class DumpPair(object):
         if any(p[2] == pid for p in before.players) or any(m and int(m.group(3)) == pid for m in (NEW_PLAYER.search(x) for x in before.activity)):
             self.waits.append("the dump before the install already shows pid %d: the two files may be swapped" % pid)
         if self.unread:
-            self.waits.append("cannot read %d line(s) of the run, first: %s" % (len(self.unread), shown(self.unread[0], 120)))
+            self.waits.append("cannot read %d line(s) of the run in the dump after the run, first: line %d, %s" % ((len(self.unread),) + self.unread[0]))
         # The hardening log holds 50 lines, oldest out first: a full log that shares no line with
         # the dump before the install may have pushed out lines of the run.
         if len(after.hardening) >= HARDENING_LOG_EVENTS and not (set(after.hardening) & old):
@@ -625,9 +634,10 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         pair = DumpPair(dumpsys_before, dumpsys, int(sa["pid"]) if a else None)
         if pair.problem:
             return CCY, "SDK %d, %s" % (sdk, pair.problem)
-        value = "SDK %d, run player piid %s (u/pid %s/%d); hardening log: %d new lines of the run, %d acted, %d would be (%d lines before the install); playback activity and banned uids: %d mutes of the run" % (
+        value = "SDK %d, run player piid %s (u/pid %s/%d); hardening log: %d new lines of the run, %d acted, %d would be (%d lines before the install), %d new lines of other apps in a form the reader does not know, not read; playback activity and banned uids: %d mutes of the run; %d lines of the run the reader cannot read" % (
             sdk, ",".join(str(q) for q in sorted(pair.piids)) or "none", ",".join(str(u) for u in sorted(pair.uids)) or "?", int(sa["pid"]),
-            len(pair.acted) + len(pair.reported) + len(pair.unread), len(pair.acted), len(pair.reported), len(pair.old), len(pair.muted))
+            len(pair.acted) + len(pair.reported) + sum(1 for _, k in pair.unread if k.startswith("a hardening")), len(pair.acted), len(pair.reported), len(pair.old), pair.others,
+            len(pair.muted), len(pair.unread))
         # A mute Android took is a Fail, whichever file it came from.
         if pair.acted or pair.muted:
             return FAIL, value
@@ -727,10 +737,11 @@ def inspect(export_text, sample_a, sample_b, crash_before, crash_after, dumpsys_
             kinds[r.get("k")] = kinds.get(r.get("k"), 0) + 1
         dev = next((r for r in recs if r.get("k") == "device"), None)
         known = set(EXPORT_KINDS)
-        other = sorted(str(k) for k in kinds if k not in known)
+        other = [k for k in kinds if k not in known]
         problem = None if dev else "no device record"
         if problem is None and other:
-            problem = "record kinds the reader does not know: %s" % ", ".join(other)
+            first = next(n for n, x in enumerate(export_text.splitlines(), 1) if x.strip() and n > 1 and json.loads(x).get("k") in other)
+            problem = "%d record kind(s) the reader does not know, first at line %d of the export" % (len(other), first)
         bad += line("export", problem, "run %s, %d records, device %s %s SDK %s" % (
             header.get("run_id"), len(recs), dev.get("manufacturer") if dev else None, dev.get("model") if dev else None, dev.get("sdk") if dev else None))
     pid = None
@@ -773,7 +784,7 @@ def parse_status(out):
     for part in body.split(", "):
         key, sep, value = part.partition("=")
         if not sep:
-            raise ValueError("status column without a value: %r" % part)
+            raise ValueError("a status column without a value")
         status[key.strip()] = int(value) if key.strip() in STATUS_INTS else value.strip()
     return status
 
@@ -819,6 +830,17 @@ def read_text(path):
         return None
 
 
+def read_dump(path):
+    """A `dumpsys audio` file; a byte that is not UTF-8 stays as a lone surrogate, which Dump reports."""
+    if path is None:
+        return None
+    try:
+        with open(path, errors="surrogateescape") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def read_json(path):
     text = read_text(path)
     if text is None:
@@ -861,26 +883,32 @@ def main(argv):
             sys.stderr.write("trial_read: sample failed: %s\n" % e)
             return USAGE
         return 0
-    if args.cmd == "inspect":
-        lines, code = inspect(read_text(args.export), read_json(args.sample_a), read_json(args.sample_b), read_text(args.crash_before),
-                              read_text(args.crash_after), read_text(args.dumpsys_audio_before), read_text(args.dumpsys_audio))
-        for x in lines:
-            sys.stdout.write(x + "\n")
-        return code
-    if args.cmd != "read":
+    if args.cmd not in ("read", "inspect"):
         ap.error("choose sample, read or inspect")
-    reading = evaluate(
-        export_text=read_text(args.export),
-        sample_a=read_json(args.sample_a),
-        sample_b=read_json(args.sample_b),
-        heard_before=args.heard_before,
-        heard_after=args.heard_after,
-        crash_before=read_text(args.crash_before),
-        crash_after=read_text(args.crash_after),
-        dumpsys=read_text(args.dumpsys_audio),
-        min_window=args.min_window,
-        dumpsys_before=read_text(args.dumpsys_audio_before),
-    )
+    # A value the reader cannot handle (Infinity in a sample, for example) stops with exit 3 and
+    # no RUN line, naming only the kind of error: never a traceback, a path or a line of a file.
+    try:
+        if args.cmd == "inspect":
+            lines, code = inspect(read_text(args.export), read_json(args.sample_a), read_json(args.sample_b), read_text(args.crash_before),
+                                  read_text(args.crash_after), read_dump(args.dumpsys_audio_before), read_dump(args.dumpsys_audio))
+            for x in lines:
+                sys.stdout.write(x + "\n")
+            return code
+        reading = evaluate(
+            export_text=read_text(args.export),
+            sample_a=read_json(args.sample_a),
+            sample_b=read_json(args.sample_b),
+            heard_before=args.heard_before,
+            heard_after=args.heard_after,
+            crash_before=read_text(args.crash_before),
+            crash_after=read_text(args.crash_after),
+            dumpsys=read_dump(args.dumpsys_audio),
+            min_window=args.min_window,
+            dumpsys_before=read_dump(args.dumpsys_audio_before),
+        )
+    except Exception as e:  # noqa: BLE001 - every unexpected input ends the same way
+        sys.stderr.write("trial_read: cannot read a value in the input files (%s); no result\n" % type(e).__name__)
+        return USAGE
     out = sys.stderr if reading.code == USAGE else sys.stdout
     for line in reading.lines():
         out.write(line + "\n")

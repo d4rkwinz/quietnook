@@ -975,12 +975,13 @@ class Cases(unittest.TestCase):
         self.assertNotIn("healthapp", "\n".join(lines))
         self.assertIn("1 of other apps in a form the reader does not know", "\n".join(lines))
 
-    def test_unknown_line_of_the_run_naming_another_app_names_only_the_probe(self):
+    def test_unknown_line_of_the_run_naming_another_app_quotes_nothing(self):
         line = "12-30 19:46:00:009 AudioHardening playback silenced for %s (10231) by %s" % (PKG, self.APP)
         r = self.check(dumpsys=dump(OTHER_LINE, line))
         self.expect(r, C, Hardening=C)
-        self.assertIn(PKG, self.printed(r))
         self.assertNotIn("healthapp", self.printed(r))
+        self.assertNotIn("silenced", self.printed(r))
+        self.assertRegex(self.hardening(r), r"first: line \d+, a hardening log line of the run")
         act = [started(103), "12-30 20:24:01:000 player piid:103 mute requested by %s" % self.APP]
         r = self.check(dumpsys=dump(OTHER_LINE, activity=act))
         self.expect(r, C, Hardening=C)
@@ -991,10 +992,107 @@ class Cases(unittest.TestCase):
         r = self.check(dumpsys=bad)
         self.expect(r, C, Hardening=C)
         self.assertNotIn("healthapp", self.printed(r))
-        self.assertIn("<app>", self.printed(r))
+        self.assertIn("line 8 under players:", self.printed(r))
         lines, code = self.inspect(dumpsys=bad)
         self.assertEqual(code, 2)
         self.assertNotIn("healthapp", "\n".join(lines))
+
+    # No text of a dump is printed (the oracle's B5): names without a dot, a Bluetooth name, a MAC address
+
+    PRIVATE = ("ZaloChat", "Jane's AirPods", "00:11:22:33:44:55")
+
+    def private_dumps(self, name):
+        return {
+            "players line": dump(OTHER_LINE, players=[player(103), "  Player 900 %s started" % name]),
+            "banned uids": dump(OTHER_LINE, banned=" " + name),
+            "after the banned uids": dump(OTHER_LINE, banned=" 10077\n  " + name),
+            "hardening line of the run": dump(OTHER_LINE, "12-30 19:46:00:009 AudioHardening playback silenced for uid:10231 near %s" % name),
+            "activity line of the run": dump(OTHER_LINE, activity=[started(103), "12-30 20:24:01:000 player piid:103 mute by %s" % name]),
+            "hardening line of another app": dump(OTHER_LINE, "12-30 19:46:00:009 AudioHardening playback silenced for %s" % name),
+        }
+
+    def test_no_reason_quotes_a_name_from_a_dump(self):
+        for name in self.PRIVATE:
+            for where, after in self.private_dumps(name).items():
+                r = self.check(dumpsys=after)
+                self.assertNotIn(name, self.printed(r), (name, where))
+                self.assertEqual(self.rows(r)["Hardening"], P if where == "hardening line of another app" else C, (name, where))
+                pid_dump = after.replace("/%d " % PID_A, "/%d " % REAL_PID).replace("/%d\n" % PID_A, "/%d\n" % REAL_PID)
+                lines, code = self.inspect(dumpsys=pid_dump)
+                self.assertNotIn(name, "\n".join(lines), (name, where))
+                self.assertEqual(code, 0 if where == "hardening line of another app" else 2, (name, where))
+
+    def test_dump_that_is_not_utf8_cannot_pass_and_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = self.files(d, y=dump(OTHER_LINE, players=[player(103), "  Player 900 Caf\udce9 started"]))
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(tr.main(["read"] + paths), 2)
+        self.assertIn("not UTF-8 text (line 8)", out.getvalue())
+        self.assertNotIn("Caf", out.getvalue())
+
+    # An unknown hardening line holding the run's uid as a whole number (the oracle's B6)
+
+    def test_unknown_lines_with_the_run_uid_in_other_notations_cannot_pass(self):
+        for line in ("AudioHardening playback silenced for uid:10231 pid:4242", "AudioHardening playback silenced u/pid:10231/4242", "AudioHardening uid=10231 silenced"):
+            r = self.check(dumpsys=dump(OTHER_LINE, "12-30 19:46:00:009 " + line))
+            self.expect(r, C, Hardening=C)
+            self.assertIn("1 lines of the run the reader cannot read", self.hardening(r))
+
+    def test_unknown_line_with_a_longer_number_holding_the_uid_is_not_the_run(self):
+        for line in ("AudioHardening playback silenced for uid:102310", "AudioHardening playback silenced for uid:910231"):
+            r = self.check(dumpsys=dump(OTHER_LINE, "12-30 19:46:00:009 " + line))
+            self.expect(r, P)
+            self.assertIn("1 new lines of other apps in a form the reader does not know, not read", self.hardening(r))
+
+    # The five small breaks of the oracle that survived (its point 2)
+
+    def test_the_latest_start_of_the_run_players_counts(self):
+        players = [player(103), player(104)]
+        act = [started(103), started(104, at="12-30 20:30:00:000")]
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, players=players, activity=act)), C, Hardening=C)
+
+    def test_the_last_track_record_before_w0_counts(self):
+        recs = add(GOOD, {"k": "track", "t": 50 * S, "buffer_frames": 9600, "sample_rate": RATE})
+        self.expect(self.check(export_text=text(recs), dumpsys=dump(OTHER_LINE, now="Wed Dec 30 21:26:50 GMT+07:00 2026")), P)
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, now="Wed Dec 30 21:26:50 GMT+07:00 2026")), C, Hardening=C)
+
+    def test_a_track_record_after_w0_does_not_count(self):
+        recs = add(GOOD, {"k": "track", "t": 3000 * S, "buffer_frames": 9600, "sample_rate": RATE})
+        self.expect(self.check(export_text=text(recs), dumpsys=dump(OTHER_LINE, now="Wed Dec 30 21:00:00 GMT+07:00 2026")), C, Hardening=C)
+
+    def test_two_current_time_lines_cannot_pass(self):
+        two = dump(OTHER_LINE).replace("Current time: " + NOW, "Current time: " + NOW + "\nCurrent time: " + NOW)
+        self.expect(self.check(dumpsys=two), C, Hardening=C)
+
+    def test_dump_before_listing_a_player_of_the_run_pid_cannot_pass(self):
+        r = self.check(dumpsys_before=dump(players=[player(103)], activity=[], now="Wed Dec 30 20:23:00 GMT+07:00 2026"))
+        self.expect(r, C, Hardening=C)
+        self.assertIn("may be swapped", self.hardening(r))
+
+    # Odd values end with exit 3 and no RUN line (the oracle's point 8)
+
+    def files(self, d, e=None, a=None, b=None, x=BEFORE, y=None):
+        paths = {}
+        bodies = (("e", e if e is not None else text(GOOD)), ("a", a or json.dumps(sample(T_A))), ("b", b or json.dumps(sample(T_B))), ("c", ""), ("x", x), ("y", y if y is not None else dump()))
+        for name, body in bodies:
+            paths[name] = os.path.join(d, name)
+            with open(paths[name], "w", errors="surrogateescape") as f:
+                f.write(body)
+        return ["--export", paths["e"], "--sample-a", paths["a"], "--sample-b", paths["b"], "--crash-before", paths["c"], "--crash-after", paths["c"],
+                "--dumpsys-audio-before", paths["x"], "--dumpsys-audio", paths["y"]]
+
+    def test_infinity_in_a_sample_stops_with_exit_3(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = sample(T_B)
+            b["mac_after_ns"] = float("inf")
+            paths = self.files(d, b=json.dumps(b))
+            self.assertIn("Infinity", open(paths[5]).read())
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                code = tr.main(["read"] + paths)
+        self.assertEqual(code, 3)
+        self.assertNotIn("RUN:", out.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertNotIn(d, err.getvalue())
 
     # Digital silence: every render_stats of the window has its peak above -60 dBFS
 
@@ -1429,7 +1527,8 @@ class Cases(unittest.TestCase):
         lines, code = self.inspect(dumpsys=bad, export_text=text(add(GOOD, {"k": "new_kind", "t": 5 * S})))
         self.assertEqual(code, 2)
         joined = "\n".join(lines)
-        self.assertIn("cannot read: record kinds the reader does not know: new_kind", joined)
+        self.assertIn("cannot read: 1 record kind(s) the reader does not know, first at line", joined)
+        self.assertNotIn("new_kind", joined)
         self.assertIn("cannot read: cannot read this form", joined)
         self.assertNotIn("RUN", joined)
 
