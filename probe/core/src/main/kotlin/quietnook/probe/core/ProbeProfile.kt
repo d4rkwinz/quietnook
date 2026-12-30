@@ -40,6 +40,8 @@ data class ProbeProfile(
         require(slotZeroBedShare >= 0.0 && slotZeroToneShare >= 0.0) { "slot index 0 shares must not be negative" }
         require(slotZeroBedShare + slotZeroToneShare <= 1.0) { "slot index 0 must stay within the slot maximum" }
         require(levelTopDb <= 0.0) { "level 100 must not exceed the slot maximum" }
+        require(levelFloorDb < levelTopDb) { "the level floor must lie below the level top" }
+        require(peakCeilingDbfs <= 0.0) { "the peak ceiling must not exceed full scale" }
         require(muteRampMs <= retirementMs) { "a cut fade must not outlast the retirement interval" }
         // The mixer has no limiter: the level budget alone keeps the peak at or below the ceiling.
         require(SLOTS * slotMaxGain + chirpGain <= peakCeiling) {
