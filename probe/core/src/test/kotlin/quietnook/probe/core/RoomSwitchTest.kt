@@ -97,7 +97,8 @@ class RoomSwitchTest {
         val total = 2 * quiet.retirementFrames + 2 * second
         val buf = FloatArray(quiet.blockFrames)
 
-        // Warm-up: the same sequence once, so class loading and first calls are behind us.
+        // Warm-up: the JIT tiers (see warmUpJit), then the same sequence once.
+        warmUpJit(quiet)
         poolFullSequence(mixerAt(quiet, levels), buf, FloatArray(total), quiet)
 
         val capture = FloatArray(total)

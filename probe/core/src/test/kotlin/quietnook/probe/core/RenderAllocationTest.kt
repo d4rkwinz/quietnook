@@ -16,6 +16,9 @@ class RenderAllocationTest {
         val args = ManagementFactory.getRuntimeMXBean().inputArguments
         assertTrue("-XX:-DoEscapeAnalysis" in args, "the test JVM must run without escape analysis: $args")
 
+        // The JIT tiers settle on spare mixers first; see warmUpJit.
+        warmUpJit(profile)
+
         val mixer = Mixer(profile)
         val buf = FloatArray(profile.blockFrames)
         val blocksPerSecond = profile.sampleRate / profile.blockFrames
