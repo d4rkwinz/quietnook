@@ -1,0 +1,240 @@
+{
+  "criteria": [
+    {
+      "id": "ci-probe-core",
+      "text": "The probe-core CI job is green on the head",
+      "verify": {
+        "kind": "ci-check",
+        "name": "probe-core"
+      }
+    },
+    {
+      "id": "ci-naming",
+      "text": "The PR naming check is green on the head",
+      "verify": {
+        "kind": "ci-check",
+        "name": "naming"
+      }
+    },
+    {
+      "id": "core-tests-pass",
+      "text": "At least 23 core tests run and pass on JDK 17 from a clean checkout, none skipped",
+      "verify": {
+        "kind": "command",
+        "run": "cd probe && ./gradlew --no-daemon --no-build-cache :core:test --rerun-tasks && test \"$(cat core/build/test-results/test/TEST-*.xml | grep -c '<testcase ')\" -ge 23 && ! grep -l '<skipped' core/build/test-results/test/TEST-*.xml",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "wrapper-pinned",
+      "text": "The wrapper is Gradle 9.4.1 with its exact SHA-256, and CI validates it with a commit-pinned action",
+      "verify": {
+        "kind": "command",
+        "run": "grep -qxF 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.4.1-bin.zip' probe/gradle/wrapper/gradle-wrapper.properties && grep -qxF 'distributionSha256Sum=2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb' probe/gradle/wrapper/gradle-wrapper.properties && grep -qE 'uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb' .github/workflows/probe-core.yml",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "toolchain-pinned",
+      "text": "The catalog pins Kotlin 2.2.10 and the core module declares a JDK 17 toolchain",
+      "verify": {
+        "kind": "command",
+        "run": "grep -qE '^kotlin *= *\"2\\.2\\.10\"' probe/gradle/libs.versions.toml && grep -qE 'jvmToolchain\\(17\\)' probe/core/build.gradle.kts",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "lock-refuses-drift",
+      "text": "Dependencies are locked in strict mode, and a missing lock entry fails the build with Gradle's lock state error (text from Gradle 9.4.1 DependencyLockingGraphVisitor; confirmed at task 1.1)",
+      "verify": {
+        "kind": "command",
+        "run": "grep -q 'LockMode.STRICT' probe/core/build.gradle.kts && grep -q '^org.jetbrains.kotlin:kotlin-stdlib:2.2.10=' probe/core/gradle.lockfile && (cd probe && t=$(mktemp) && o=$(mktemp) && cp core/gradle.lockfile \"$t\" && grep -v '^org.jetbrains.kotlin:kotlin-stdlib:' \"$t\" > core/gradle.lockfile; ./gradlew --no-daemon :core:compileKotlin --rerun-tasks > \"$o\" 2>&1; rc=$?; cp \"$t\" core/gradle.lockfile; test \"$rc\" -ne 0 && grep -qF \"Resolved 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10' which is not part of the dependency lock state\" \"$o\")",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "no-android-dependency",
+      "text": "probe/core has no Android dependency or import",
+      "verify": {
+        "kind": "command",
+        "run": "test -d probe/core/src/main && ! grep -rEn 'import android\\.|androidx\\.|com\\.android\\.' probe/core",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "no-media-files",
+      "text": "The change adds no audio, image or HTML file",
+      "verify": {
+        "kind": "command",
+        "run": "git rev-parse --verify -q origin/main >/dev/null && test -d probe/core && ! git diff --name-only --diff-filter=A origin/main...HEAD | grep -Ei '\\.(wav|mp3|ogg|flac|m4a|aac|opus|png|jpe?g|webp|gif|svg|html?)$'",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "no-personal-data",
+      "text": "The diff, including the change folder, has no machine path, email address or session ID",
+      "verify": {
+        "kind": "command",
+        "run": "git rev-parse --verify -q origin/main >/dev/null && test -d probe/core && ! git diff origin/main...HEAD -- . ':(exclude).dev/changes/probe-signal-core/criteria.json' | grep -En '^\\+.*(/Users/|/home/[a-z]|[A-Za-z]:\\\\Users|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[a-z]{2,}|orca_session_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'",
+        "expect": {
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "sine-phase-continuous",
+      "text": "A sine rendered in many short blocks equals the same sine in one block",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/SignalGeneratorsTest.kt",
+        "name": "sineIsPhaseContinuousAcrossBlocks"
+      }
+    },
+    {
+      "id": "pink-noise-slope",
+      "text": "Pink noise falls 3 dB per octave within 1 dB from 125 Hz to 4 kHz",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/SignalGeneratorsTest.kt",
+        "name": "pinkNoiseFallsThreeDecibelsPerOctave"
+      }
+    },
+    {
+      "id": "chirp-from-frame",
+      "text": "Samples before a chirp's frame are unchanged and from it equal the reference chirp",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/SignalGeneratorsTest.kt",
+        "name": "syncChirpMatchesReferenceFromItsFrame"
+      }
+    },
+    {
+      "id": "level-smoothing",
+      "text": "A level jump makes no gain-envelope step steeper than the smoothing allows",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt",
+        "name": "gainEnvelopeStepStaysWithinSmoothingSlope"
+      }
+    },
+    {
+      "id": "slot-sweep-isolated",
+      "text": "With the bed off, sweeping one slot changes only its own band, others by less than 0.5 dB",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt",
+        "name": "sweepingOneSlotChangesOnlyItsOwnBand"
+      }
+    },
+    {
+      "id": "slot-one-within-maximum",
+      "text": "Slot 1 bed and tone together stay within the slot maximum",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/SlotBusTest.kt",
+        "name": "slotOneBedAndToneStayWithinSlotMaximum"
+      }
+    },
+    {
+      "id": "switch-retires-outgoing",
+      "text": "With the bed off, porch tones read below -90 dBFS after the retirement interval and one bus is active",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/RoomSwitchTest.kt",
+        "name": "switchRetiresOutgoingWithinIntervalBedOff"
+      }
+    },
+    {
+      "id": "retirement-with-bed",
+      "text": "With the bed on, output after retirement equals a render in which the porch bus never existed",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/RoomSwitchTest.kt",
+        "name": "retirementWithBedMatchesNeverExistedReference"
+      }
+    },
+    {
+      "id": "rapid-switch-one-bus",
+      "text": "After rapid switches one bus is active and the output matches a cafe-only reference",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/RoomSwitchTest.kt",
+        "name": "rapidSwitchesLeaveOneActiveBusAfterInterval"
+      }
+    },
+    {
+      "id": "pool-full-latest-wins",
+      "text": "A full pool uses the spare bus, the latest request wins and nothing is allocated",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/RoomSwitchTest.kt",
+        "name": "fullPoolUsesSpareBusAndLatestRoomWins"
+      }
+    },
+    {
+      "id": "mute-digital-silence",
+      "text": "Mute reaches exact digital zero within the ramp, including a scheduled chirp",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/MuteGateTest.kt",
+        "name": "muteReachesExactDigitalSilenceIncludingChirp"
+      }
+    },
+    {
+      "id": "muted-changes-and-unmute",
+      "text": "Level changes while muted stay silent and unmute restores the mix with the same buses",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/MuteGateTest.kt",
+        "name": "mutedLevelChangesAreSilentAndUnmuteRestoresMix"
+      }
+    },
+    {
+      "id": "peak-ceiling",
+      "text": "The worst case stays at or below the declared peak ceiling",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/PeakCeilingTest.kt",
+        "name": "worstCaseStaysAtOrBelowCeiling"
+      }
+    },
+    {
+      "id": "analysis-known-signals",
+      "text": "Peak, RMS and Goertzel match known signals within 0.1 dB",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/AnalysisTest.kt",
+        "name": "peakRmsAndGoertzelMatchKnownSignals"
+      }
+    },
+    {
+      "id": "render-allocation-free",
+      "text": "Ten seconds of steady-state render allocate nothing with escape analysis off",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/core/src/test/kotlin/quietnook/probe/core/RenderAllocationTest.kt",
+        "name": "steadyStateRenderAllocatesNothing"
+      }
+    },
+    {
+      "id": "evidence-boundary-stated",
+      "text": "The PR body and every core test file state that offline render results are not evidence for QN-01, QN-02 or any M0 threshold",
+      "verify": {
+        "kind": "judged",
+        "how": "Read the PR body and the header comment of each file under probe/core/src/test and confirm each says the results are engineering evidence only and do not count for QN-01, QN-02 or an M0 threshold"
+      }
+    }
+  ]
+}

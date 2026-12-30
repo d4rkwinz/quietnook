@@ -1,0 +1,110 @@
+# Proposal: Probe signal core with offline render checks
+
+**Status**: draft
+
+## Summary
+
+Add `probe/core`, a pure Kotlin/JVM module that generates the M0 probe's test sound from scratch, mixes five slots per room stand-in with smoothing, room-switch retirement, a mute gate and a peak ceiling, renders on one thread without steady-state allocation, and provides offline level analysis. It is change 1 of the M0 plan in [plan.md](plan.md) and runs entirely on a Mac with JUnit.
+
+## Motivation
+
+M0 asks whether listening can safely follow a running clock on Android through lock, focus loss and route loss, and compares a minimal native Activity with an Expo shell on the same Kotlin engine (`docs/delivery.md:23`). No code exists yet (`.dev/project.md:9-11`). Both candidates need one engine whose sound, mixing and retirement behave the same. Building and testing that core first, without Android, keeps the first change small and checkable without a phone, and fixes the Kotlin version the shared engine uses so neither candidate is favoured. The plan reaches the Owner's phone right after the next change (plan section 2, early device check).
+
+## Requirements
+
+### Problem Statement
+The M0 candidates need one shared, deterministic sound core and offline checks of its mixing before any device work starts.
+
+### Target Users
+The M0 builder, the independent tester and reviewer, and the Owner, who reads the comparison.
+
+### User Stories
+1. As the builder, I want generated test signals and a five-slot mixer that run on the JVM so that I can check mixing, retirement and mute without a phone.
+2. As the tester, I want named offline tests with a minimum test count so that I can verify the core on a clean checkout and cannot pass an empty build.
+3. As the Owner, I want the core built on the toolchain the Expo candidate already uses so that the later engine is shared unchanged by both candidates.
+
+### Success Criteria
+- [ ] `cd probe && ./gradlew :core:test` runs at least 23 tests, none skipped, on JDK 17 with Gradle 9.4.1 (checksum pinned), Kotlin 2.2.10 and strictly locked dependencies.
+- [ ] Every probe sound is generated in code; the diff adds no recording, image or prototype media.
+- [ ] With the bed off, sweeping one slot changes only its own band; a level jump makes no gain-envelope step steeper than the smoothing allows.
+- [ ] With the bed off, porch tones read below −90 dBFS after the retirement interval; with the bed on, the output after the interval equals a reference render in which the porch bus never existed.
+- [ ] After rapid switches exactly one bus is active and the output matches a café-only reference; a full pool uses the spare bus and the latest request wins.
+- [ ] Mute, including a scheduled chirp, reaches exact digital zero within the mute ramp; unmute restores the mix without rebuilding buses.
+- [ ] The worst case (all slots at 100, bed on, switch in progress, chirp) stays at or below the declared peak ceiling.
+- [ ] Ten seconds of steady-state render allocate nothing on the rendering thread with escape analysis off.
+- [ ] CI job `probe-core` succeeds on the PR head with the wrapper validated by a commit-pinned action.
+
+### Constraints
+- Generated test signals only; no recordings, images or historical prototype material (`docs/delivery.md:23`; `.dev/project.md:56`).
+- No Android dependency in `probe/core`.
+- Toolchain: Gradle 9.4.1, Kotlin 2.2.10, JDK 17, the pairing AGP 9.2 documents and both candidates load ([plan.md](plan.md), section 3).
+- One rendering thread in this change; no lock, disk or UI work and no allocation on the render path (`ARCHITECTURE.md:18`). The cross-thread hand-off belongs to plan change 2.
+- Offline render results are engineering evidence only; they never count for QN-01, QN-02 or an M0 threshold (`docs/spec.md:7-8`, `docs/delivery.md:25-27`).
+- No stack choice (`docs/context.md:15`).
+- Public repository: no personal paths, emails, session IDs or captures (`.dev/project.md:55`).
+
+### Open Questions
+- None. The lead settled the earlier questions; see Settled decisions.
+
+### Settled decisions (lead, 2026-12-30)
+- Q1 Toolchain. Gradle 9.4.1 with KGP 2.2.10 and JDK 17 is the pairing AGP 9.2 documents ([AGP 9.2](https://developer.android.com/build/releases/agp-9-2-0-release-notes)); AGP 9.2.1 brings KGP 2.2.10 at runtime and Expo SDK 58 accepts Kotlin 2.2.10. Kotlin's own table stops at Gradle 8.14 for 2.2.x, so deprecation warnings are possible. No fallback versions: if task 1.1 does not build, stop and report to the lead.
+- Q2 Probe values, corrected after critique: the table in [blueprint.md](blueprint.md), "Declared probe values". Tones chosen so no second or third harmonic lands within 25 Hz of another tone (closest is 40 Hz); chirp 2.5–6 kHz, above every tone; slot 1 bed and tone at half the slot maximum each; pool of 4 plus a spare bus with latest request wins. The retirement interval is a probe value the Owner may revise at the threshold freeze; that does not block this change.
+- Q3 Mono float output from the core; channel layout in plan change 2.
+- Q4 Dependency locking in strict mode now; Gradle verification metadata in plan change 2, when Android dependencies arrive.
+- Q5 Internal Kotlin package `quietnook.probe.core`; not an application ID, never published.
+
+## Scope
+
+### In Scope
+
+- Gradle root `probe/` with the pinned wrapper, version catalog, Kotlin 2.2.10, JDK 17 toolchain in `probe/core/build.gradle.kts`, strict dependency locking, `.gitattributes` rules
+- `probe/core`: `ProbeProfile` (with `bedEnabled`), generators (sine, pink noise, sync chirp), slot, bus, room stand-ins, mixer with switch, retirement, pool, mute gate and peak ceiling
+- Level analysis: peak dBFS, windowed RMS, Goertzel, digital silence
+- 23 tests listed in tasks.md and the draft contract [criteria.json](criteria.json)
+- CI workflow job `probe-core`
+- Probe-only test command row in `.dev/project.md`
+
+### Out of Scope
+
+- Separate change: audio service, bare native Activity, basic event log and export — plan change 2, followed by the early device check
+- Separate change: threshold freeze and trial protocol (Owner review) — plan change 3
+- Separate change: session policy with focus, route and recovery adapters — plan change 4
+- Separate change: Expo shell — plan change 5
+- Separate change: trial kit, including the gap finder — plan change 6
+- Separate change: trial report — plan change 7
+- Cross-thread command hand-off (plan change 2)
+- Product mixes, room recipes and any recorded or licensed sound (D7)
+
+## Affected Areas
+
+| Area | Impact |
+|------|--------|
+| `probe/` (new) | Gradle root and `core` module |
+| `.github/workflows/probe-core.yml` (new) | CI job for the core tests |
+| `.gitattributes` | Line endings for the wrapper scripts, `*.jar` binary |
+| `.dev/project.md` | One probe-only row in Build Commands |
+| `.dev/changes/probe-signal-core/plan.md` | M0 plan this change belongs to |
+
+## Dependencies
+
+- Owner approval of M0 (2026-12-30) and D8 (`docs/context.md:15`)
+- This change is first; it depends on no other M0 change
+- JDK 17 on the builder's machine and on the CI runner
+
+## Risks
+
+| Risk | Mitigation |
+|------|------------|
+| The JVM plugin on Gradle 9.4.1 warns or fails outside Kotlin's own table | `allWarningsAsErrors` covers Kotlin compiler warnings only; on failure stop and report to the lead |
+| Offline results mistaken for device evidence | Test file headers and the PR body say "engineering evidence only"; the plan table marks every phone-only clause |
+| Probe values mistaken for product values | One `ProbeProfile` named as probe values; product mixes stay under D7 |
+| Desktop JVM hides allocations that Android makes | Escape analysis off in tests; allocations measured again in the early device check |
+
+## Decision Rationale (WHY)
+
+### Why a JVM-only core first?
+
+**Context:** M0 needs one engine shared by two candidates, and no code exists yet.
+**Decision:** Build the sound core as a plain Kotlin/JVM module on the Expo pairing's Kotlin version, with offline tests, then reach the Owner's phone in the next change.
+**Alternatives:** Start with the Android engine (needs the Android SDK and a device to test, and a larger first review); the toolchain scaffold alone (proves nothing); Kotlin 2.5.0 (the Expo SDK 58 build loads Kotlin 2.2.10, and forward metadata reading is not guaranteed).
+**Trade-offs:** The core is tested only offline. The pinned Kotlin is older than the newest stable.
