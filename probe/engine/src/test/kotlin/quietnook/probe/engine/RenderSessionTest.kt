@@ -129,6 +129,45 @@ class RenderSessionTest {
     }
 
     @Test
+    fun mixerIsBuiltBeforeTheTrackAndAFailedBuildEndsAsStartFailed() {
+        // Building the core Mixer takes longer than one block (PR #4's oracle: about 16 ms of CPU),
+        // and it throws for rates other than 48 kHz. So it is built on the render thread before
+        // the track exists and plays, never between blocks, and a failed build is start_failed.
+        val order = CopyOnWriteArrayList<String>()
+        val gate = CountDownLatch(1)
+        val ok = RenderSession(
+            newTarget = { order += "mixer"; ThreadTarget() },
+            newSink = { order += "track"; BlockingSink(gate).also { sinks += it } },
+            post = { posted.put(it) },
+            wallClock = NanoClock { System.nanoTime() },
+            cpuClock = NanoClock { 0L },
+            onEnded = { ended += it },
+        )
+        assertEquals(PlayResult.STARTED, ok.play())
+        assertTrue(waitFor { sinks.size == 1 } && sinks[0].writing.await(10, TimeUnit.SECONDS))
+        assertEquals(listOf("mixer", "track"), order.toList(), "the mixer is complete before the track is created")
+        ok.stop()
+        gate.countDown()
+        runNextPosted()
+
+        order.clear()
+        val failing = RenderSession(
+            newTarget = { order += "mixer"; throw IllegalArgumentException("sample rate 44100 is not supported") },
+            newSink = { order += "track"; BlockingSink(gate).also { sinks += it } },
+            post = { posted.put(it) },
+            wallClock = NanoClock { System.nanoTime() },
+            cpuClock = NanoClock { 0L },
+            onEnded = { ended += it },
+        )
+        assertEquals(PlayResult.STARTED, failing.play())
+        runNextPosted()
+        assertEquals(listOf(LoopEnd.STOPPED, LoopEnd.START_FAILED), ended.toList())
+        assertEquals(listOf("mixer"), order.toList(), "no track is created after a failed mixer build")
+        assertEquals(1, sinks.size)
+        assertEquals(PlayResult.STARTED, failing.play().also { runNextPosted() }, "Play works again after start_failed")
+    }
+
+    @Test
     fun playIsRefusedUntilEnded() {
         val gate = CountDownLatch(1)
         val s = session { gate }
