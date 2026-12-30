@@ -12,6 +12,7 @@ import pathlib
 import sys
 import unittest
 
+sys.dont_write_bytecode = True  # leave no __pycache__ beside the reader
 _spec = importlib.util.spec_from_file_location("trial_read", pathlib.Path(__file__).with_name("trial_read.py"))
 tr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tr)
