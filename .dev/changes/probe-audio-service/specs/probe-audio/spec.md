@@ -3,52 +3,67 @@
 ## ADDED Requirements
 
 ### Requirement: Pinned Android toolchain
-The system SHALL build the Android modules `probe/engine` (library, AAR) and `probe/app` (application, APK) in the existing `probe/` Gradle root with Gradle 9.4.1, AGP 9.2.1, Kotlin 2.2.10 (built-in Kotlin of AGP 9 and the Compose compiler plugin 2.2.10), a JDK 17 toolchain, compileSdk 37, build tools 37.0.0, targetSdk 36 and minSdk 24; Media3 1.11.2, the Compose BOM 2026.09.00 and activity-compose 1.13.1. Every module SHALL lock its dependencies in strict mode, and the build SHALL verify every downloaded artifact against `probe/gradle/verification-metadata.xml` by SHA-256. `probe/core` stays a JVM module with no Android dependency, and this change does not edit it.
+The system SHALL build the Android modules `probe/engine` (library, AAR) and `probe/app` (application, APK) in the existing `probe/` Gradle root with Gradle 9.4.1, AGP 9.2.1 and its built-in Kotlin 2.2.10, a JDK 17 toolchain, compileSdk 37, build tools 37.0.0, targetSdk 36, minSdk 24 and Media3 1.11.2, with no Compose and no other AndroidX library in the app. Every module SHALL lock its dependencies in strict mode, and the build SHALL verify every downloaded artifact against `probe/gradle/verification-metadata.xml` by SHA-256, including the macOS and Linux `aapt2` jars. The release build SHALL be minified with R8, not debuggable, and signed only with the debug signing config. `probe/core` stays a JVM module with no Android dependency, and this change does not edit it.
 
-#### Scenario: A clean checkout builds the APK and the AAR
-- WHEN a contributor with JDK 17 and the Android SDK (platform 37.0, build tools 37.0.0) runs `cd probe && ./gradlew :engine:assembleRelease :app:assembleRelease`
-- THEN the build resolves only locked and verified artifacts and writes `engine-release.aar` and the release APK
+#### Scenario: A clean checkout builds the APK and the AAR for its head
+- WHEN a contributor with JDK 17 and the Android SDK runs `cd probe && ./gradlew :engine:assembleRelease :app:assembleRelease -Pprobe.sourceRevision=<head sha>` on a clean checkout
+- THEN the build resolves only locked and verified artifacts, writes the release AAR and APK, leaves every tracked file unchanged, and the APK's version name is `m0-` plus the first 12 characters of the head SHA
 
 #### Scenario: Lock drift is refused
-- WHEN an entry is missing from a module's `gradle.lockfile`
+- WHEN the media3-session entry is missing from the engine's `gradle.lockfile`
 - THEN the build fails with Gradle's lock state error
 
 #### Scenario: A tampered artifact is refused
-- WHEN the SHA-256 of a dependency in `verification-metadata.xml` does not match the downloaded file
+- WHEN the SHA-256 of the media3-session AAR in `verification-metadata.xml` does not match the downloaded file
 - THEN the build fails with Gradle's dependency verification error
 
 ### Requirement: Render thread
-The system SHALL render the change 1 `Mixer` on one dedicated thread at audio priority and write each 480-frame block of mono 32-bit float at 48 000 Hz to a streaming `AudioTrack` with usage media and a buffer of at least 9 600 frames (200 ms), with blocking writes. The render loop SHALL take no lock, do no disk or UI work and allocate nothing in steady state. It SHALL count short writes and write the remainder of a short write before the next block.
+The system SHALL render the change 1 `Mixer` on one dedicated thread at audio priority and write each 480-frame block of mono 32-bit float at 48 000 Hz to a streaming `AudioTrack` with usage media and a buffer of `max(getMinBufferSize, 9 600 × 4)` bytes, with blocking writes; a negative minimum size refuses to start and is logged. The render loop SHALL take no lock, do no disk or UI work and allocate nothing in steady state. It SHALL count short writes and write the remainder before the next block. A negative write result SHALL end the loop with a recorded write error.
 
 #### Scenario: Declared audio values
 - WHEN `ProbeAudioConfig` is read
-- THEN it holds 48 000 Hz, mono float, a 480-frame block, a buffer of at least 9 600 frames, usage media, a command queue of 256 records, an event ring of 4 096 records and sample intervals of 1 s, 5 s and 60 s
+- THEN it holds 48 000 Hz, mono float, a 480-frame block, a minimum buffer of 38 400 bytes, usage media, a command ring of 256 records, a render event ring of 4 096 records of 10 longs, sample intervals of 1 s, 10 s and 60 s, and the trial preset
 
 #### Scenario: Steady-state render allocates nothing
-- WHEN the render loop runs ten seconds of blocks against a fake sink after warm-up, with escape analysis off
+- WHEN the render loop runs ten seconds of blocks with the core `Mixer` against a fake sink after warm-up, with escape analysis off
 - THEN the rendering thread's allocated-byte counter does not rise beyond the measured cost of reading it
 
 #### Scenario: A short write is counted and completed
 - WHEN the sink accepts fewer frames than requested
 - THEN the loop counts one short write, records it, and writes the remaining frames of that block before it renders the next one
 
+#### Scenario: A write error ends the loop
+- WHEN the sink returns a negative value
+- THEN the loop records `write_short` with that value, stops rendering and reports that it ended
+
+### Requirement: Render thread lifecycle
+The system SHALL let only the render thread create, write and release its `AudioTrack`, releasing it in a `finally` block. Stop SHALL set a stop flag and call `pause()`, which returns a blocked write, and SHALL NOT wait on the main thread; the render thread posts "ended" to the main thread when it has released the track. A Play request SHALL be refused until the previous loop has ended. Each Play SHALL use a new `Mixer` and a new, empty command ring, and the main thread sends the trial preset into it at Play.
+
+#### Scenario: Stop then Play keeps one live loop
+- WHEN Play, Stop and Play are requested while the sink blocks in `write`
+- THEN at most one loop is live at any time, each track is released exactly once by its own render thread, and the second Play starts only after the first loop reported that it ended
+
+#### Scenario: Play before the previous loop ended
+- WHEN Play is requested after Stop but before the loop reported that it ended
+- THEN the request is refused with `command_refused` reason `not_ended`
+
 ### Requirement: Lock-free command hand-off
-The system SHALL pass commands from the main thread to the render thread through a single-producer single-consumer ring of 256 preallocated fixed-size records. Each record holds an opcode, two arguments, an intent ID and the time it was received. The producer never blocks: a full ring refuses the command and counts it. The render thread drains the ring only between blocks and applies each command to the `Mixer` in order. Commands are validated before they enter the ring, so the render thread never receives an invalid level, slot or room.
+The system SHALL pass commands from the main thread to the render thread through a single-producer single-consumer ring of 256 preallocated records of 5 longs: opcode, two arguments, intent ID and the time it was received. The producer never blocks: a full ring refuses the command and counts it. The ring SHALL record its producer thread and its consumer thread on first use and SHALL throw `IllegalStateException` for any other thread. The render thread drains the ring only between blocks. Commands are validated before they enter the ring. In this change the only producer of commands is the trial preset at Play; the opcodes for level, room and mute stay defined and validated for the follow-up change that adds controls.
 
 #### Scenario: Two threads deliver every command once, in order
-- WHEN a producer thread offers one million commands, each derived from its sequence number, while a consumer thread drains concurrently
-- THEN the consumer receives every accepted command exactly once, in order, with every field consistent with its sequence number
+- WHEN a producer thread offers 1 000 000 commands derived from their sequence numbers, retrying each refused offer, while a consumer thread drains concurrently, also with a slowed producer and with a slowed consumer
+- THEN the consumer receives exactly 1 000 000 commands, each once, in order, with every field consistent with its sequence number
 
 #### Scenario: A full ring refuses without blocking
 - WHEN the producer offers a command while the ring holds 256 undrained records
 - THEN the offer returns false at once, the refused count rises by one, and the next drained command is the oldest one
 
-#### Scenario: A second producer thread is refused
-- WHEN a thread other than the first producer offers a command
-- THEN the offer throws `IllegalStateException` and the ring is unchanged
+#### Scenario: A second producer or consumer thread is refused
+- WHEN a thread other than the recorded producer offers, or a thread other than the recorded consumer drains
+- THEN the call throws `IllegalStateException` and the ring is unchanged
 
 #### Scenario: Commands apply only between blocks
-- WHEN a command is offered while a block is being rendered
+- WHEN a command is offered from inside the mixer's `render` call
 - THEN the block finishes with the old state, and the command applies before the next block
 
 #### Scenario: Invalid commands never reach the ring
@@ -56,44 +71,52 @@ The system SHALL pass commands from the main thread to the render thread through
 - THEN the request is refused and logged, and nothing is offered to the ring
 
 ### Requirement: Media session service in the foreground
-The system SHALL host the render thread in a Media3 `MediaSessionService` driven by a `SimpleBasePlayer` that plays and stops the probe. Playback SHALL start only while an Activity of the app is visible; the service then runs in the foreground with type media playback until Stop. A Play request while no Activity is visible is refused and logged, and nothing plays. The service requests no audio focus and changes no device volume in this change.
+The system SHALL host the render thread in a Media3 `MediaSessionService` driven by a `SimpleBasePlayer` with a one-item playlist. While playing, the player SHALL be `STATE_READY` with `playWhenReady` true, which Media3 1.11.2 requires before it shows the notification and enters the foreground. The service SHALL set its foreground timeout to 0, so it leaves the foreground as soon as playback stops. Playback SHALL start only while an Activity of the app is visible. A Play request while no Activity is visible is refused and logged. The service requests no audio focus and changes no device volume in this change.
 
-#### Scenario: Play from the visible Activity
-- WHEN the probe Activity is visible and Play is requested by the screen or by adb
-- THEN the service runs in the foreground with type media playback, `frames_rendered` rises, and the status shows `state=playing`
+#### Scenario: Play, Stop and Play from adb with the Activity visible
+- WHEN Play, Stop and Play are sent by adb while the probe Activity is visible
+- THEN the status shows `state=playing` with `fgs_type=2`, then `state=stopped` with `fgs_type` other than 2, then `state=playing` again in the same run and process
 
-#### Scenario: Playback continues with the screen off
-- WHEN the screen is turned off while the probe plays
+#### Scenario: Playback continues with the screen off and on battery
+- WHEN power is disconnected and the screen is turned off while the probe plays
 - THEN the same process and run keep rendering, and `frames_rendered` keeps rising
 
 #### Scenario: Play is refused in the background
 - WHEN Play is requested by adb while no Activity of the app is visible
-- THEN the request is refused with the event `play_refused_background`, the status stays stopped and the process does not crash
+- THEN the request is refused with the event `play_refused_background`, no frame is rendered and the process does not crash
 
 ### Requirement: Exact manifest
-The merged manifest of the APK SHALL request exactly `android.permission.FOREGROUND_SERVICE`, `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK` and the signature permission `{applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` that AndroidX Core declares. It SHALL request no network permission. It SHALL remove `ACCESS_NETWORK_STATE`, which Media3 common adds, and the `BluetoothValidationActivity`, which Media3 session adds. Its exported components SHALL be exactly the launcher Activity and three components protected by `android.permission.DUMP`: the probe command receiver, the probe export provider and the AndroidX profile install receiver. The session service SHALL not be exported. Backup and device transfer SHALL be off. The application ID SHALL be the temporary internal ID `quietnook.internal.probe.nativeshell`.
+The merged manifest of the APK SHALL request exactly `android.permission.FOREGROUND_SERVICE`, `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK` and the signature permission `{applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` that AndroidX Core declares. It SHALL request no network permission. It SHALL remove `ACCESS_NETWORK_STATE`, which Media3 common adds, and the `BluetoothValidationActivity`, which Media3 session adds. Its exported components SHALL be exactly the launcher Activity and three components protected by `android.permission.DUMP`: the probe command receiver, the probe export provider and the AndroidX profile install receiver. The session service SHALL not be exported and SHALL have only the Media3 session action. Backup and device transfer SHALL be off. The application ID SHALL be the temporary internal ID `quietnook.internal.probe.nativeshell`. The code SHALL use no network class and SHALL never read an audio device's product name or address.
 
 #### Scenario: The APK's permissions and components match the declaration
-- WHEN the release APK from CI is read with `apkanalyzer manifest print`
-- THEN its permissions, exported components, service type, protection permissions, backup flags and application ID equal the table in the blueprint
+- WHEN the release APK built for the head is read with `apkanalyzer manifest print`
+- THEN its permissions, exported components, service type and action, protection permissions, backup flags and application ID equal the table in the blueprint
 
-#### Scenario: No network code
+#### Scenario: No network code and no device names
 - WHEN the sources of `probe/engine` and `probe/app` are searched
-- THEN no network class (`java.net`, sockets, URL connections, OkHttp, Cronet) is used
+- THEN no network class, `getProductName` or `getAddress` is used
 
 ### Requirement: Instruments and event log
-The system SHALL record, in a preallocated ring that the render thread fills without allocating and a logger thread drains every second and on lifecycle events, the underrun count and its delta every second, short writes, the `AudioTrack` timestamp every 5 s, render thread CPU time, worst block time, master peak and RMS and bus counts every second; service, foreground, screen and power events; every command with its intent ID and its received and applied times; the previous exit reason on start (API 30 and later); and battery level, charge counter, temperature, PSS and runtime GC counters every 60 s. A run is one process lifetime: it starts with a random run ID when the engine first starts in a process, and its log is one app-private file. Times are nanoseconds since run start from the elapsed realtime clock; no time of day is stored. A full ring drops the record and counts it, and never blocks the render thread.
+The system SHALL keep three sources of records, each written by one thread: a render ring of 4 096 preallocated records of 10 longs (kind, time and 8 values) written only by the render thread, which rejects a second producer thread and any kind that is not a render kind; a locked queue for main-thread events; and the logger thread's own samples. The logger thread drains both every second and on lifecycle events, and writes each drained batch to the run file at once, with no line left in a user-space buffer. A run is one process lifetime: it starts with a random run ID of 32 hex characters when the engine first starts in a process. Times are nanoseconds since run start from the elapsed realtime clock; no time of day is stored. The records are listed in the blueprint, among them per-second state samples of foreground state, service type, keyguard, media volume and output device type, underrun samples taken every second of elapsed time, and `AudioTrack` timestamps every 10 s with failed reads counted. A full render ring drops the record and counts it, and never blocks the render thread.
 
-#### Scenario: Underrun delta every second
-- WHEN a fake sink reports underrun counts 0, 0, 3 over three simulated seconds
-- THEN the log holds three `underrun_sample` records with deltas 0, 0 and 3
+#### Scenario: Underrun samples continue while rendering stalls
+- WHEN the fake render loop stalls for 10 simulated seconds while the fake sink reports underrun counts 0, 0, 3
+- THEN the log holds one `underrun_sample` for every elapsed second, with the deltas the sink reported
+
+#### Scenario: Every render kind keeps all its fields
+- WHEN each render kind is written with eight distinct values and drained
+- THEN every value comes back unchanged and in order
+
+#### Scenario: Main-thread events never enter the render ring
+- WHEN a main-thread kind is offered to the render ring
+- THEN the offer throws and the ring is unchanged
 
 #### Scenario: A full ring drops and counts
 - WHEN the render thread records while the ring is full
 - THEN the record is dropped, the dropped count rises, and the render thread does not wait
 
 ### Requirement: Private export
-The system SHALL serialize the event log as versioned JSON lines (`quietnook.probe.export/1`) through an allowlist of record kinds and fields, and SHALL refuse any other kind or field. Device fields are limited to manufacturer, model, Android release, SDK level, build ID and security patch. The export never holds a serial, Android ID, account, IMEI, network or Bluetooth name or address, location, IP, package list, file path or time of day; route names and addresses are never read. Run IDs are random. The export and a one-row status SHALL be readable only through a content provider protected by `android.permission.DUMP`, also when the service is stopped or the process was stopped.
+The system SHALL serialize the log as versioned JSON lines (`quietnook.probe.export/1`) through an allowlist of record kinds and fields, and SHALL refuse any other kind or field. Device fields are limited to manufacturer, model, Android release, SDK level, build ID and security patch. The export never holds a serial, Android ID, account, IMEI, network or Bluetooth name or address, location, IP, package list, file path or time of day. The export of a run and a one-row status SHALL be readable through a content provider protected by `android.permission.DUMP`, a `signature|privileged|development` permission held by the adb shell, also after the service stopped or the process was killed. Only run IDs of 32 hex characters that name an existing run file are served.
 
 #### Scenario: A field outside the allowlist is refused
 - WHEN the serializer is given a record with a kind or field outside the allowlist
@@ -103,48 +126,67 @@ The system SHALL serialize the event log as versioned JSON lines (`quietnook.pro
 - WHEN a full simulated run, including a device header, is exported
 - THEN the output matches no email, MAC address, phone number, `/data/`, `/storage/` or `/sdcard` pattern and no macOS home folder path
 
-#### Scenario: Export after the process was stopped
-- WHEN the probe was stopped and the app process force-stopped
-- THEN `adb shell content read --uri content://quietnook.internal.probe.nativeshell.probe/run/<run id>` with the run ID of the stopped run prints that run's export, starting with the schema header
+#### Scenario: Invalid run IDs are refused
+- WHEN the provider is asked for run IDs such as `../x`, an empty ID or 31 hex characters
+- THEN it serves nothing
+
+#### Scenario: The log survives a kill while playing
+- WHEN the process is force-stopped while the probe plays, without Stop
+- THEN the run's export reads back from a new process, and its last record is at most 3 s older than the last status read before the kill
 
 ### Requirement: adb command receiver
-The system SHALL accept adb commands through an explicit broadcast receiver protected by `android.permission.DUMP` with the actions `quietnook.probe.action.PLAY`, `STOP`, `SET_LEVEL` (slot, level), `SWITCH_ROOM` (porch or cafe) and `SET_MUTED` (muted), each with an optional intent ID. It forwards each command to the same validation and hand-off the screen uses.
+The system SHALL accept adb commands through an explicit broadcast receiver protected by `android.permission.DUMP` with the actions `quietnook.probe.action.PLAY` and `quietnook.probe.action.STOP`, each with an optional intent ID. It forwards each command to the same path the screen uses.
 
 #### Scenario: adb plays and stops the probe
-- WHEN `adb shell am broadcast -n quietnook.internal.probe.nativeshell/quietnook.probe.engine.command.ProbeCommandReceiver -a quietnook.probe.action.PLAY` is sent while the Activity is visible, then the STOP action
+- WHEN the PLAY action is sent to the receiver while the Activity is visible, then the STOP action
 - THEN the status shows `state=playing`, then `state=stopped`
 
 ### Requirement: Bare probe Activity
-The system SHALL provide one Compose Activity with Play and Stop, a porch and café stand-in switch, five level sliders 0 to 100 for the current stand-in, a mute switch and a status text (state, elapsed run time, frames, underruns, active buses), with no animation. Every visible string SHALL exist in English and Vietnamese with the same keys, and the app name SHALL contain QuietNook in both. The trial preset plays the porch stand-in with the bed on.
+The system SHALL provide one platform `Activity` built with plain Views: Play and Stop buttons and a status text (state, run time, frames, underruns), refreshed once a second while visible, with no animation. Every visible string SHALL exist in English and Vietnamese with the same keys, and the app name SHALL contain QuietNook in both. Play uses one fixed preset: the porch stand-in, bed on, levels 64, 38, 33, 12 and 47, not muted.
 
 #### Scenario: Both locales have the same strings
 - WHEN `values/strings.xml` and `values-vi/strings.xml` of `probe/app` are compared
 - THEN both hold the same non-empty set of string names, and `app_name` contains QuietNook in both
 
-### Requirement: CI build and artifact
-The system SHALL run a CI job `probe-android` on pull requests that touch `probe/` or its workflow. It checks out the PR head commit, validates the Gradle wrapper with the commit-pinned action, runs the engine JVM tests, builds the release AAR and APK, checks the APK manifest, and uploads the APK, the AAR, the core JAR and their `SHA256SUMS` as one artifact named `probe-android-<head sha>`. The release APK SHALL be signed with the Android debug key that the build creates on the runner; the workflow and the build read no stored secret and no keystore file is committed.
+### Requirement: CI build
+The system SHALL run a CI job `probe-android` on pull requests that touch `probe/` or its workflow. It checks out the PR head commit with commit-pinned actions on Node 24, validates the Gradle wrapper with the commit-pinned action, runs the core and engine JVM tests, builds the release AAR and APK, checks the APK manifest and prints the SHA-256 of the APK and the AAR. It SHALL publish nothing in any form (no artifact, release or other upload; Owner decision, 2026-12-30), SHALL have no write permission and SHALL read no secret. No step may hide a failure.
 
-#### Scenario: The tester gets the APK without building
-- WHEN the job succeeds on a PR head
-- THEN `gh run download --name probe-android-<head sha>` returns the APK, the AAR, the core JAR and `SHA256SUMS`, and every checksum matches
+#### Scenario: The job builds and checks without publishing
+- WHEN the job runs on a PR head
+- THEN its log shows the passed engine tests, the manifest check and the two SHA-256 values, and the run has no artifact
 
-#### Scenario: The APK is release-like and debug-signed
-- WHEN the APK from the artifact is inspected
-- THEN it is not debuggable, it is minified, its signer certificate is `CN=Android Debug`, its version name names the head commit, its targetSdk is 36 and its minSdk is 24
+### Requirement: One tester build per head
+The tester SHALL build the release APK once per evaluated head that needs the emulator or the phone, from a checkout with no change to a tracked file, and SHALL record it outside the repository in a folder named after the head, with its SHA-256 beside it. Every other APK check, the AVD rehearsal and the phone install SHALL use that file and SHALL refuse it unless it lies in the folder of the head being evaluated, matches its recorded SHA-256 and carries that head's version name.
+
+#### Scenario: An APK from another build is refused
+- WHEN the recorded APK was replaced after the build, or the head moved to a new commit after the build
+- THEN the manifest and emulator checks refuse to run on it
+
+#### Scenario: The phone gets the evaluated file
+- WHEN the APK is about to be installed on the phone
+- THEN its SHA-256 equals the value recorded in the evaluation of that head, or the install does not happen
 
 ### Requirement: Early device trial procedure
-The system SHALL document, in `trial.md` of this change, an adb procedure for one locked and unplugged 60-minute run on the Owner's phone on speaker: preconditions, install, start, lock, unplug, replug, collect, stop, uninstall and restore of every changed setting; what is recorded; and how pass, fail and "can't check yet" are told apart for survival, underruns and clock. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
+The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass. A reader script in the change folder SHALL compute every result from the export and the host samples. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
 
-#### Scenario: A person can run the trial from the document
-- WHEN a person with the phone, a Mac with adb and the CI artifact follows `trial.md`
-- THEN every step has an exact command or action, every changed setting is restored, and each outcome reads as pass, fail or can't check yet by a written rule
+#### Scenario: A silent or stalled run fails
+- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second, a per-second sample is missing while the process is unchanged, a write error is logged, an AudioHardening entry names the package on Android 17, or the Owner does not hear the probe after the run while it reports playing
+- THEN the reader reports Fail for that result
 
-#### Scenario: A short or disturbed run is not a pass
-- WHEN the run is shorter than 60 minutes locked and unplugged, a round trip to the phone exceeds 100 ms in five tries, or the phone was touched, charged or called during the run
-- THEN the affected result is "can't check yet", never pass
+#### Scenario: Clock results come from intervals
+- WHEN the phone's `/proc/uptime` is read at the start and end with the Mac's `CLOCK_MONOTONIC_RAW` before and after each read
+- THEN the reader computes the drift with an uncertainty of half the summed round trips plus the uptime resolution, and reports Pass only when the whole interval lies within ±1 s, Fail when it lies wholly outside, and Can't check yet otherwise
+
+#### Scenario: A disturbed run is not a pass
+- WHEN the locked and unplugged window is shorter than 60 minutes, the output device is not the built-in speaker, the media volume is 0, or the keyguard never locked
+- THEN the run is "can't check yet", never pass
+
+#### Scenario: The procedure is rehearsed on the probe AVD
+- WHEN sections 3.2 to 3.10 are run on the probe AVD with a 3-minute window and the emulator's power commands in place of the cable
+- THEN every step runs or has its stated fallback, every changed setting is restored, and the reader prints every result row
 
 ### Requirement: Evidence boundary
-The system SHALL state, in the header of every engine test file, in `trial.md` and in the PR body, that JVM, CI and emulator results and the early device check are engineering evidence only: they do not count for QN-01, QN-02 or an M0 threshold, and the early check's numbers are never reported for either candidate.
+The system SHALL state, in the header of every engine test file, in `trial.md` and in the PR body, that JVM, CI and emulator results and the early device check are engineering evidence only: they do not count for QN-01, QN-02 or an M0 threshold, and the early check's numbers are never reported for either candidate. Without a recorder, the early check shows that audio was submitted and presented without interruption, not that it was heard throughout.
 
 #### Scenario: Engine test headers state the boundary
 - WHEN the first 20 lines of each test file under `probe/engine/src/test` are read

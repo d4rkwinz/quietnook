@@ -26,86 +26,10 @@
     },
     {
       "id": "ci-workflow-shape",
-      "text": "Repository, where checked: the probe-android workflow runs only on pull requests that touch probe/ or the workflow, with read-only permissions, no step condition, no continue-on-error and no secret; it checks out the PR head commit, validates the wrapper with the commit-pinned action before Gradle, uses Temurin JDK 17, installs platform 37.0 and build tools 37.0.0, runs the engine tests and both release builds, checks the APK manifest with apkanalyzer, and uploads the APK, AAR, core JAR and SHA256SUMS as probe-android-<head sha> with if-no-files-found error, in that order",
+      "text": "Repository, where checked: the probe-android workflow runs only on pull_request (no push, no pull_request_target) with read-only permissions; it has no step condition, continue-on-error, shell override, `|| true`, `|| :`, `set +e`, secret, keystore or signing step, and no publishing step of any kind (no upload, release, gh command, deploy, pages, curl, wget or push; no write permission); it has exactly three uses steps and three run steps; it checks out the PR head commit with checkout pinned to the v7.0.1 commit and credentials not kept, uses setup-java pinned to the v6.3.0 commit with Temurin 17, and runs, in this order, the commit-pinned wrapper validation, one Gradle line with the core tests, engine tests and both release builds for the head revision, the repository manifest check script on the release APK, and sha256sum of the APK and AAR",
       "verify": {
         "kind": "command",
-        "run": "(f=.github/workflows/probe-android.yml; test -f \"$f\" || exit 1; c=$(grep -vE '^[[:space:]]*#' \"$f\"); p() { printf '%s\\n' \"$c\"; }; p | grep -qE '^  probe-android:[[:space:]]*$' || exit 2; p | grep -qE '^[[:space:]]+pull_request:[[:space:]]*$' || exit 3; ! p | grep -qE '^[[:space:]]+push:' || exit 4; p | grep -qE \"^[[:space:]]+-[[:space:]]+['\\\"]?probe/[*][*]['\\\"]?[[:space:]]*$\" || exit 5; p | grep -qE \"^[[:space:]]+-[[:space:]]+['\\\"]?[.]github/workflows/probe-android[.]yml['\\\"]?[[:space:]]*$\" || exit 6; p | grep -qE '^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$' || exit 7; ! p | grep -qE '^[[:space:]]*[a-z-]+:[[:space:]]*write' || exit 8; ! p | grep -qE '^[[:space:]]*(-[[:space:]]+)?(if|continue-on-error):' || exit 9; ! p | grep -qF 'secrets.' || exit 10; p | grep -qE '^[[:space:]]+-[[:space:]]+uses:[[:space:]]+actions/checkout@v4([[:space:]]+#.*)?$' || exit 11; p | grep -qE '^[[:space:]]+ref:[[:space:]]*[$][{][{][[:space:]]*github[.]event[.]pull_request[.]head[.]sha[[:space:]]*[}][}][[:space:]]*$' || exit 12; p | grep -qE '^[[:space:]]+persist-credentials:[[:space:]]*false[[:space:]]*$' || exit 13; p | grep -qE \"^[[:space:]]+distribution:[[:space:]]*['\\\"]?temurin['\\\"]?[[:space:]]*$\" || exit 14; p | grep -qE \"^[[:space:]]+java-version:[[:space:]]*['\\\"]?17['\\\"]?[[:space:]]*$\" || exit 15; p | grep -F 'sdkmanager' | grep -F 'platforms;android-37.0' | grep -qF 'build-tools;37.0.0' || exit 16; v=$(p | grep -nE '^[[:space:]]+-[[:space:]]+uses:[[:space:]]+gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb([[:space:]]+#.*)?$' | head -n 1 | cut -d: -f1); t=$(p | grep -nE '^[[:space:]]+-[[:space:]]+run:[[:space:]]+cd probe && [.]/gradlew ' | grep -F ':engine:testDebugUnitTest' | grep -F ':engine:assembleRelease' | grep -F ':app:assembleRelease' | head -n 1 | cut -d: -f1); m=$(p | grep -nF 'apkanalyzer' | head -n 1 | cut -d: -f1); u=$(p | grep -nE '^[[:space:]]+-[[:space:]]+uses:[[:space:]]+actions/upload-artifact@v4([[:space:]]+#.*)?$' | head -n 1 | cut -d: -f1); [ -n \"$v\" ] && [ -n \"$t\" ] && [ -n \"$m\" ] && [ -n \"$u\" ] && [ \"$v\" -lt \"$t\" ] && [ \"$t\" -lt \"$m\" ] && [ \"$m\" -lt \"$u\" ] || exit 17; p | grep -qE '^[[:space:]]+name:[[:space:]]*probe-android-[$][{][{][[:space:]]*github[.]event[.]pull_request[.]head[.]sha[[:space:]]*[}][}][[:space:]]*$' || exit 18; p | grep -qE '^[[:space:]]+if-no-files-found:[[:space:]]*error[[:space:]]*$' || exit 19; p | grep -qF 'SHA256SUMS' || exit 20)",
-        "expect": {
-          "exit": 0
-        }
-      }
-    },
-    {
-      "id": "engine-jvm-tests-pass",
-      "text": "JVM, where checked: all 16 named engine tests run and pass on JDK 17 from a clean checkout with escape analysis off: at least 16 testcases, none skipped, failed or errored, each named test present in its class's result file, and the engine build sets nothing that lets a failing or missing test pass or that makes Android stubs return defaults",
-      "verify": {
-        "kind": "command",
-        "run": "test -f probe/engine/build.gradle.kts && ! grep -qE 'ignoreFailures|excludeTestsMatching|isReturnDefaultValues|failOnNoDiscoveredTests|failOnNoMatchingFilter|enabled *= *false' probe/engine/build.gradle.kts && grep -vE '^[[:space:]]*//' probe/engine/build.gradle.kts | grep -qE 'jvmArgs\\(\"-XX:-DoEscapeAnalysis\"\\)' && (cd probe && ./gradlew --no-daemon --no-build-cache :engine:testDebugUnitTest --rerun-tasks && r=engine/build/test-results/testDebugUnitTest && test \"$(cat $r/TEST-*.xml | grep -c '<testcase ')\" -ge 16 && ! grep -lE '<(skipped|failure|error)[ >/]' $r/TEST-*.xml && for t in CommandQueueTest.twoThreadsDeliverEveryCommandOnceInOrder CommandQueueTest.fullQueueRefusesWithoutBlocking CommandQueueTest.secondProducerThreadIsRefused CommandQueueTest.drainAllocatesNothing CommandValidationTest.invalidLevelSlotOrRoomNeverReachesQueue RenderLoopTest.commandsApplyOnlyBetweenBlocks RenderLoopTest.shortWriteIsCountedAndCompleted RenderLoopTest.underrunDeltaIsRecordedEverySecond RenderLoopTest.steadyStateLoopAllocatesNothing EventRingTest.fullRingDropsAndCountsWithoutBlocking EventRingTest.recordsArriveInOrderAcrossThreads ExportSchemaTest.fieldOutsideAllowlistIsRefused ExportSchemaTest.deviceHeaderHoldsOnlyAllowlistedFields ExportSchemaTest.simulatedRunExportHasNoPersonalDataPatterns ExportSchemaTest.timesAreOffsetsFromRunStart AudioConfigTest.declaredAudioValuesMatchBlueprint; do c=${t%%.*}; n=${t#*.}; grep -qE \"<testcase name=\\\"$n(\\(\\))?\\\"\" \"$r/TEST-quietnook.probe.engine.$c.xml\" || { echo \"missing test $t\"; exit 1; }; done)",
-        "expect": {
-          "exit": 0
-        }
-      }
-    },
-    {
-      "id": "handoff-two-threads",
-      "text": "JVM, where checked: with a producer thread offering 1 000 000 commands derived from their sequence numbers and a consumer thread draining concurrently, every accepted command arrives exactly once, in order, with every field consistent with its sequence number, within 60 s",
-      "verify": {
-        "kind": "test",
-        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/CommandQueueTest.kt",
-        "name": "twoThreadsDeliverEveryCommandOnceInOrder"
-      }
-    },
-    {
-      "id": "handoff-full-queue",
-      "text": "JVM, where checked: with 256 undrained records, an offer returns false at once without blocking, the refused count rises by 1, and the next drained command is the oldest one",
-      "verify": {
-        "kind": "test",
-        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/CommandQueueTest.kt",
-        "name": "fullQueueRefusesWithoutBlocking"
-      }
-    },
-    {
-      "id": "render-loop-allocation-free",
-      "text": "JVM, where checked: ten seconds of render loop blocks with the core Mixer, a fake sink and commands in the queue allocate nothing on the rendering thread beyond the measured cost of reading the counter; the test first asserts that the test JVM runs with -XX:-DoEscapeAnalysis",
-      "verify": {
-        "kind": "test",
-        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/RenderLoopTest.kt",
-        "name": "steadyStateLoopAllocatesNothing"
-      }
-    },
-    {
-      "id": "export-allowlist",
-      "text": "JVM, where checked: the export serializer throws and writes nothing for a record kind or a field outside the allowlist of schema quietnook.probe.export/1",
-      "verify": {
-        "kind": "test",
-        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/ExportSchemaTest.kt",
-        "name": "fieldOutsideAllowlistIsRefused"
-      }
-    },
-    {
-      "id": "export-no-personal-patterns",
-      "text": "JVM, where checked: a simulated full run exported with a device header matches no email, MAC address, phone number, /data/, /storage/, /sdcard or /Users/ pattern, and its device record holds only manufacturer, model, release, sdk, build_id and security_patch",
-      "verify": {
-        "kind": "test",
-        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/ExportSchemaTest.kt",
-        "name": "simulatedRunExportHasNoPersonalDataPatterns"
-      }
-    },
-    {
-      "id": "audio-values-declared",
-      "text": "JVM, where checked: ProbeAudioConfig holds 48 000 Hz, mono PCM float, a 480-frame block, a buffer of at least 9 600 frames, usage media, a command queue of 256 records, an event ring of 4 096 records, sample intervals of 1 s, 5 s and 60 s, and the trial preset porch stand-in with the bed on at levels 64, 38, 33, 12, 47",
-      "verify": {
-        "kind": "test",
-        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/AudioConfigTest.kt",
-        "name": "declaredAudioValuesMatchBlueprint"
-      }
-    },
-    {
-      "id": "engine-test-headers",
-      "text": "Repository, where checked: the header (first 20 lines) of every engine test file, at least 6 files, says the results are engineering evidence only and names QN-01, QN-02 and M0",
-      "verify": {
-        "kind": "command",
-        "run": "(n=0; for f in $(find probe/engine/src/test -name '*.kt' | sort); do n=$((n+1)); h=$(head -n 20 \"$f\"); printf '%s\\n' \"$h\" | grep -qi 'engineering evidence only' && printf '%s\\n' \"$h\" | grep -q 'QN-01' && printf '%s\\n' \"$h\" | grep -q 'QN-02' && printf '%s\\n' \"$h\" | grep -q 'M0' || { echo \"no evidence boundary in the header of $f\"; exit 1; }; done; [ \"$n\" -ge 6 ])",
+        "run": "(f=.github/workflows/probe-android.yml; test -f \"$f\" && test -f probe/scripts/check_apk_manifest.py || exit 1; c=$(grep -vE '^[[:space:]]*#' \"$f\"); p() { printf '%s\\n' \"$c\"; }; p | grep -qE '^  probe-android:[[:space:]]*$' || exit 2; p | grep -qE '^[[:space:]]+pull_request:[[:space:]]*$' || exit 3; ! p | grep -qE 'pull_request_target|^[[:space:]]+push:' || exit 4; p | grep -qE '^[[:space:]]+contents:[[:space:]]*read[[:space:]]*$' || exit 5; ! p | grep -qE '^[[:space:]]*[a-z-]+:[[:space:]]*write' || exit 6; ! p | grep -qE '^[[:space:]]*(-[[:space:]]+)?(if|continue-on-error|shell):' || exit 7; ! p | grep -qE '[|][|][[:space:]]*(true|:)([[:space:];]|$)|set [+][a-z]*e|set [+]o[[:space:]]+errexit' || exit 8; ! p | grep -qiE 'secrets[.]|upload|publish|deploy|gh-pages|release-action|create-release|(^|[^a-z-])gh[[:space:]]|curl|wget|git push|keystore|signing' || exit 9; [ \"$(p | grep -cE '^[[:space:]]+-?[[:space:]]*uses:')\" = 3 ] && [ \"$(p | grep -cE '^[[:space:]]+-?[[:space:]]*run:')\" = 3 ] || exit 17; p | grep -qE '^[[:space:]]+-[[:space:]]+uses:[[:space:]]+actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1([[:space:]]+#.*)?$' || exit 10; p | grep -qE '^[[:space:]]+ref:[[:space:]]*[$][{][{][[:space:]]*github[.]event[.]pull_request[.]head[.]sha[[:space:]]*[}][}][[:space:]]*$' || exit 11; p | grep -qE '^[[:space:]]+persist-credentials:[[:space:]]*false[[:space:]]*$' || exit 12; p | grep -qE '^[[:space:]]+-[[:space:]]+uses:[[:space:]]+actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880([[:space:]]+#.*)?$' || exit 13; p | grep -qE \"^[[:space:]]+distribution:[[:space:]]*['\\\"]?temurin['\\\"]?[[:space:]]*$\" || exit 14; p | grep -qE \"^[[:space:]]+java-version:[[:space:]]*['\\\"]?17['\\\"]?[[:space:]]*$\" || exit 15; v=$(p | grep -nE '^[[:space:]]+-[[:space:]]+uses:[[:space:]]+gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb([[:space:]]+#.*)?$' | head -n 1 | cut -d: -f1); t=$(p | grep -nE '^[[:space:]]+-?[[:space:]]*run:[[:space:]]+cd probe && [.]/gradlew ' | grep -F ' :core:test ' | grep -F ' :engine:testDebugUnitTest ' | grep -F ' :engine:assembleRelease ' | grep -F ' :app:assembleRelease ' | grep -F 'probe.sourceRevision' | head -n 1 | cut -d: -f1); m=$(p | grep -nE '^[[:space:]]+-?[[:space:]]*run:[[:space:]]+python3 -I probe/scripts/check_apk_manifest[.]py probe/app/build/outputs/apk/release/app-release[.]apk[[:space:]]*$' | head -n 1 | cut -d: -f1); s=$(p | grep -nE '^[[:space:]]+-?[[:space:]]*run:[[:space:]]+sha256sum probe/app/build/outputs/apk/release/app-release[.]apk probe/engine/build/outputs/aar/engine-release[.]aar[[:space:]]*$' | head -n 1 | cut -d: -f1); [ -n \"$v\" ] && [ -n \"$t\" ] && [ -n \"$m\" ] && [ -n \"$s\" ] && [ \"$v\" -lt \"$t\" ] && [ \"$t\" -lt \"$m\" ] && [ \"$m\" -lt \"$s\" ] || exit 16)",
         "expect": {
           "exit": 0
         }
@@ -113,10 +37,10 @@
     },
     {
       "id": "versions-pinned",
-      "text": "Repository, where checked: the catalog pins Kotlin 2.2.10, AGP 9.2.1, Media3 1.11.2, Compose BOM 2026.09.00 and activity-compose 1.13.1; the engine and app use compileSdk 37, minSdk 24 and a JDK 17 toolchain, the app targetSdk 36, application ID quietnook.internal.probe.nativeshell and a minified release that is not debuggable; both lock in strict mode; dependency verification is on; the app lockfile resolves media3-session 1.11.2, ui-android 1.12.1, material3-android 1.4.0, activity-compose 1.13.1 and a 2.2.x Kotlin standard library",
+      "text": "Repository, where checked: the catalog pins Kotlin 2.2.10, AGP 9.2.1 and Media3 1.11.2; no build file, catalog or lockfile mentions Compose; the app depends only on the engine project; the engine and app use compileSdk 37, minSdk 24 and a JDK 17 toolchain; the app targets SDK 36 with application ID quietnook.internal.probe.nativeshell, a version name from probe.sourceRevision and a minified release that is not debuggable and is signed only with the debug signing config; no signing config, store file, alias or password is declared and no key file is tracked; both modules lock in strict mode; dependency verification is on and holds the macOS and Linux aapt2 9.2.1-15009934 checksums; the app lockfile resolves media3-session 1.11.2 and a 2.2.x Kotlin standard library",
       "verify": {
         "kind": "command",
-        "run": "test -f probe/engine/build.gradle.kts && test -f probe/app/build.gradle.kts && grep -qE '^kotlin *= *\"2[.]2[.]10\"' probe/gradle/libs.versions.toml && grep -qE '^agp *= *\"9[.]2[.]1\"' probe/gradle/libs.versions.toml && grep -qE '^media3 *= *\"1[.]11[.]2\"' probe/gradle/libs.versions.toml && grep -qE '^compose-bom *= *\"2026[.]09[.]00\"' probe/gradle/libs.versions.toml && grep -qE '^activity-compose *= *\"1[.]13[.]1\"' probe/gradle/libs.versions.toml && grep -vE '^[[:space:]]*(//|#)' probe/engine/build.gradle.kts | grep -qE 'compileSdk *= *37([^0-9]|$)|release[(]37[)]' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'compileSdk *= *37([^0-9]|$)|release[(]37[)]' && grep -vE '^[[:space:]]*(//|#)' probe/engine/build.gradle.kts | grep -qE 'minSdk *= *24([^0-9]|$)' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'minSdk *= *24([^0-9]|$)' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'targetSdk *= *36([^0-9]|$)' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qF 'applicationId = \"quietnook.internal.probe.nativeshell\"' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'isMinifyEnabled *= *true' && ! grep -qE 'isDebuggable *= *true|ignoreFailures' probe/app/build.gradle.kts probe/engine/build.gradle.kts && grep -vE '^[[:space:]]*(//|#)' probe/engine/build.gradle.kts | grep -qE 'jvmToolchain[(]17[)]' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'jvmToolchain[(]17[)]' && grep -q 'LockMode.STRICT' probe/engine/build.gradle.kts && grep -q 'LockMode.STRICT' probe/app/build.gradle.kts && test -f probe/gradle/verification-metadata.xml && grep -qF '<verify-checksums>true</verify-checksums>' probe/gradle/verification-metadata.xml && grep -q '^androidx.media3:media3-session:1.11.2=' probe/app/gradle.lockfile && grep -q '^androidx.compose.ui:ui-android:1.12.1=' probe/app/gradle.lockfile && grep -q '^androidx.compose.material3:material3-android:1.4.0=' probe/app/gradle.lockfile && grep -q '^androidx.activity:activity-compose:1.13.1=' probe/app/gradle.lockfile && grep -qE '^org.jetbrains.kotlin:kotlin-stdlib:2[.]2[.][0-9]+=' probe/app/gradle.lockfile && ! grep -qE '^org.jetbrains.kotlin:kotlin-stdlib:2[.]([3-9]|[1-9][0-9])' probe/app/gradle.lockfile probe/engine/gradle.lockfile",
+        "run": "test -f probe/engine/build.gradle.kts && test -f probe/app/build.gradle.kts && test -f probe/gradle/verification-metadata.xml && grep -qE '^kotlin *= *\"2[.]2[.]10\"' probe/gradle/libs.versions.toml && grep -qE '^agp *= *\"9[.]2[.]1\"' probe/gradle/libs.versions.toml && grep -qE '^media3 *= *\"1[.]11[.]2\"' probe/gradle/libs.versions.toml && ! grep -qi 'compose' probe/gradle/libs.versions.toml probe/engine/build.gradle.kts probe/app/build.gradle.kts probe/build.gradle.kts probe/engine/gradle.lockfile probe/app/gradle.lockfile && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qF 'implementation(project(\":engine\"))' && ! grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -E '^[[:space:]]*(implementation|api|runtimeOnly|compileOnly)[(]' | grep -qvF 'project(\":engine\")' && grep -vE '^[[:space:]]*(//|#)' probe/engine/build.gradle.kts | grep -qE 'compileSdk *= *37([^0-9]|$)|release[(]37[)]' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'compileSdk *= *37([^0-9]|$)|release[(]37[)]' && grep -vE '^[[:space:]]*(//|#)' probe/engine/build.gradle.kts | grep -qE 'minSdk *= *24([^0-9]|$)' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'minSdk *= *24([^0-9]|$)' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'targetSdk *= *36([^0-9]|$)' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qF 'applicationId = \"quietnook.internal.probe.nativeshell\"' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qF 'probe.sourceRevision' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'isMinifyEnabled *= *true' && ! grep -qE 'isDebuggable *= *true|ignoreFailures' probe/app/build.gradle.kts probe/engine/build.gradle.kts && grep -vE '^[[:space:]]*(//|#)' probe/engine/build.gradle.kts | grep -qE 'jvmToolchain[(]17[)]' && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'jvmToolchain[(]17[)]' && grep -q 'LockMode.STRICT' probe/engine/build.gradle.kts && grep -q 'LockMode.STRICT' probe/app/build.gradle.kts && grep -qF '<verify-checksums>true</verify-checksums>' probe/gradle/verification-metadata.xml && grep -qF 'ece4bbeb8a9b89410943cd83a12446a93741d1a8a249873d830653bd84fb9d44' probe/gradle/verification-metadata.xml && grep -qF '755f6727fb3f4cce5e319eac0f3618ed4b36b49a46d4bb2cbb6fa8e9175a54d6' probe/gradle/verification-metadata.xml && grep -q '^androidx.media3:media3-session:1.11.2=' probe/app/gradle.lockfile && grep -qE '^org.jetbrains.kotlin:kotlin-stdlib:2[.]2[.][0-9]+=' probe/app/gradle.lockfile && ! grep -qE '^org.jetbrains.kotlin:kotlin-stdlib:2[.]([3-9]|[1-9][0-9])' probe/app/gradle.lockfile probe/engine/gradle.lockfile && grep -vE '^[[:space:]]*(//|#)' probe/app/build.gradle.kts | grep -qE 'signingConfig *= *signingConfigs[.]getByName[(]\"debug\"[)]' && ! grep -qE 'storePassword|keyPassword|storeFile|keyAlias|signingConfigs *[{]|create[(]\"release\"[)]' probe/app/build.gradle.kts probe/engine/build.gradle.kts && ! git ls-files | grep -iE '[.](jks|keystore|p12|pem|pk8)$'",
         "expect": {
           "exit": 0
         }
@@ -134,44 +58,11 @@
       }
     },
     {
-      "id": "release-signing-debug-only",
-      "text": "Repository, where checked: the release build is signed with the debug signing config only; no build file declares a signing config, store file, alias or password; the workflow names no secret, keystore or signing step; and no key or keystore file is tracked",
-      "verify": {
-        "kind": "command",
-        "run": "test -f probe/app/build.gradle.kts && test -f .github/workflows/probe-android.yml && grep -vE '^[[:space:]]*//' probe/app/build.gradle.kts | grep -qE 'signingConfig *= *signingConfigs[.]getByName[(]\"debug\"[)]' && ! grep -qE 'storePassword|keyPassword|storeFile|keyAlias|signingConfigs *[{]|create[(]\"release\"[)]' probe/app/build.gradle.kts probe/engine/build.gradle.kts && ! grep -qiE 'secrets[.]|keystore|signing' .github/workflows/probe-android.yml && ! git ls-files | grep -iE '[.](jks|keystore|p12|pem|pk8)$'",
-        "expect": {
-          "exit": 0
-        }
-      }
-    },
-    {
-      "id": "apk-artifact-for-head",
-      "text": "CI, where checked: the artifact probe-android-<head sha> holds the APK, the AAR and the core JAR with matching SHA256SUMS; the APK is signed by CN=Android Debug, its package is quietnook.internal.probe.nativeshell, its version name is m0- plus the first 12 characters of the head sha, compileSdk 37, minSdk 24, targetSdk 36, and it is not debuggable; the AAR holds classes.jar and a manifest",
-      "verify": {
-        "kind": "command",
-        "run": "test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && { [ -f \"$d/SHA256SUMS\" ] || gh run download --name \"probe-android-$h\" --dir \"$d\"; } && (cd \"$d\" && test -f probe-app-release.apk && test -f probe-engine-release.aar && test -f probe-core.jar && shasum -a 256 -c SHA256SUMS >/dev/null) && b=\"$ANDROID_HOME/build-tools/37.0.0\" && \"$b/apksigner\" verify --print-certs \"$d/probe-app-release.apk\" | grep -qF \"CN=Android Debug\" && x=$(\"$b/aapt2\" dump badging \"$d/probe-app-release.apk\") && printf \"%s\\n\" \"$x\" | grep -qF \"package: name='quietnook.internal.probe.nativeshell'\" && printf \"%s\\n\" \"$x\" | grep -qF \"versionName='m0-$(printf %s \"$h\" | cut -c1-12)'\" && printf \"%s\\n\" \"$x\" | grep -qF \"compileSdkVersion='37'\" && printf \"%s\\n\" \"$x\" | grep -qF \"sdkVersion:'24'\" && printf \"%s\\n\" \"$x\" | grep -qF \"targetSdkVersion:'36'\" && ! printf \"%s\\n\" \"$x\" | grep -q application-debuggable && unzip -l \"$d/probe-engine-release.aar\" | grep -qE \" classes[.]jar$\" && unzip -l \"$d/probe-engine-release.aar\" | grep -qE \" AndroidManifest[.]xml$\" && echo ARTIFACT OK",
-        "expect": {
-          "contains": "ARTIFACT OK"
-        }
-      }
-    },
-    {
-      "id": "apk-manifest-exact",
-      "text": "CI, where checked: the merged manifest of the APK from the artifact requests exactly FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK and the app's DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; exports exactly the launcher Activity and the DUMP-protected probe receiver, probe provider and profile install receiver; keeps the session service unexported with type mediaPlayback and only the media3 session action; has no BluetoothValidationActivity, no MEDIA_BUTTON or MediaBrowserService action, backup off and data extraction rules set",
-      "verify": {
-        "kind": "command",
-        "run": "test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && { [ -f \"$d/SHA256SUMS\" ] || gh run download --name \"probe-android-$h\" --dir \"$d\"; } && (cd \"$d\" && test -f probe-app-release.apk && test -f probe-engine-release.aar && test -f probe-core.jar && shasum -a 256 -c SHA256SUMS >/dev/null) && \"$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer\" manifest print \"$d/probe-app-release.apk\" > \"$d/manifest.xml\" && python3 -I -c 'import sys,xml.etree.ElementTree as E;A=\"{http://schemas.android.com/apk/res/android}\";r=E.parse(sys.argv[1]).getroot();P=sys.argv[2];app=r.find(\"application\");perms=sorted(e.get(A+\"name\") for e in r.iter(\"uses-permission\"));want=sorted([\"android.permission.FOREGROUND_SERVICE\",\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\",P+\".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\"]);ex=sorted(c.tag+\" \"+str(c.get(A+\"name\"))+\" \"+str(c.get(A+\"permission\")) for c in app if c.get(A+\"exported\")==\"true\");wantex=sorted([\"activity quietnook.probe.app.ProbeActivity None\",\"receiver quietnook.probe.engine.command.ProbeCommandReceiver android.permission.DUMP\",\"provider quietnook.probe.engine.export.ProbeExportProvider android.permission.DUMP\",\"receiver androidx.profileinstaller.ProfileInstallReceiver android.permission.DUMP\"]);svc=[c for c in app.iter(\"service\") if c.get(A+\"name\")==\"quietnook.probe.engine.session.ProbeSessionService\"];acts=[a.get(A+\"name\") for s in svc for a in s.iter(\"action\")];prov=[c for c in app.iter(\"provider\") if c.get(A+\"name\")==\"quietnook.probe.engine.export.ProbeExportProvider\"];ok=[r.get(\"package\")==P,perms==want,not list(r.iter(\"uses-permission-sdk-23\")),app.get(A+\"allowBackup\")==\"false\",app.get(A+\"debuggable\") in (None,\"false\"),app.get(A+\"dataExtractionRules\") is not None,ex==wantex,len(svc)==1 and svc[0].get(A+\"exported\")==\"false\" and str(svc[0].get(A+\"foregroundServiceType\")).lower() in (\"mediaplayback\",\"2\",\"0x2\",\"0x00000002\") and acts==[\"androidx.media3.session.MediaSessionService\"],len(prov)==1 and prov[0].get(A+\"authorities\")==P+\".probe\" and prov[0].get(A+\"grantUriPermissions\") in (None,\"false\"),not any(\"BluetoothValidationActivity\" in str(c.get(A+\"name\")) for c in app.iter(\"activity\")),not any(a.get(A+\"name\")==\"android.intent.action.MEDIA_BUTTON\" for a in r.iter(\"action\")),not any(a.get(A+\"name\")==\"android.media.browse.MediaBrowserService\" for a in r.iter(\"action\"))];print(\"MANIFEST\", \"OK\" if all(ok) else \"BAD\", ok, perms, ex)' \"$d/manifest.xml\" quietnook.internal.probe.nativeshell",
-        "expect": {
-          "contains": "MANIFEST OK"
-        }
-      }
-    },
-    {
       "id": "no-network-code",
-      "text": "Repository, where checked: engine and app sources use no network class and no INTERNET permission, and the app manifest removes ACCESS_NETWORK_STATE",
+      "text": "Repository, where checked: engine and app sources use no network class, never call getProductName or getAddress, and declare no INTERNET permission, and the app manifest removes ACCESS_NETWORK_STATE",
       "verify": {
         "kind": "command",
-        "run": "test -d probe/engine/src/main && test -d probe/app/src/main && ! grep -rEn --include='*.kt' --include='*.java' --include='*.kts' 'java[.]net[.]|javax[.]net[.]|HttpURLConnection|okhttp3|org[.]chromium[.]net|io[.]ktor|Socket[(]' probe/engine probe/app --exclude-dir=build && ! grep -rqF 'android.permission.INTERNET' probe/engine/src/main probe/app/src/main && grep -F 'android.permission.ACCESS_NETWORK_STATE' probe/app/src/main/AndroidManifest.xml | grep -qF 'tools:node=\"remove\"'",
+        "run": "test -d probe/engine/src/main && test -d probe/app/src/main && ! grep -rEn --include='*.kt' --include='*.java' --include='*.kts' 'java[.]net[.]|javax[.]net[.]|HttpURLConnection|okhttp3|org[.]chromium[.]net|io[.]ktor|Socket[(]' probe/engine probe/app --exclude-dir=build && ! grep -rEn --include='*.kt' --include='*.java' 'getProductName|getAddress' probe/engine probe/app --exclude-dir=build && ! grep -rqF 'android.permission.INTERNET' probe/engine/src/main probe/app/src/main && grep -F 'android.permission.ACCESS_NETWORK_STATE' probe/app/src/main/AndroidManifest.xml | grep -qF 'tools:node=\"remove\"'",
         "expect": {
           "exit": 0
         }
@@ -189,22 +80,11 @@
       }
     },
     {
-      "id": "no-media-files",
-      "text": "Repository, where checked: the change adds no audio, video, image, font or HTML file and no drawable, mipmap, raw or font resource",
+      "id": "no-media-or-personal-data",
+      "text": "Repository, where checked: the change adds no audio, video, image, font or HTML file and no drawable, mipmap, raw or font resource; its diff, including the change folder, has no machine path, email address or session ID; and no local.properties file is tracked",
       "verify": {
         "kind": "command",
-        "run": "git rev-parse --verify -q origin/main >/dev/null && test -d probe/engine && test -d probe/app && ! git diff --name-only --diff-filter=A origin/main...HEAD | grep -Ei '[.](wav|mp3|ogg|flac|m4a|aac|opus|aif|aiff|mid|midi|pcm|mp4|mov|webm|png|jpe?g|webp|gif|svg|bmp|ico|tif|tiff|heic|avif|html?|ttf|otf)$' && ! git ls-files probe/app/src probe/engine/src | grep -E '/res/(drawable|mipmap|raw|font)[^/]*/'",
-        "expect": {
-          "exit": 0
-        }
-      }
-    },
-    {
-      "id": "no-personal-data",
-      "text": "Repository, where checked: the diff, including the change folder, has no machine path, email address or session ID, and no local.properties file is tracked",
-      "verify": {
-        "kind": "command",
-        "run": "git rev-parse --verify -q origin/main >/dev/null && test -d probe/engine && ! git diff origin/main...HEAD -- . ':(exclude).dev/changes/probe-audio-service/criteria.json' ':(exclude).dev/changes/probe-signal-core/criteria.json' | grep -En '^[+].*(/Users/|/home/[a-z]|[A-Za-z]:[\\\\]Users|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][a-z]{2,}|orca_session_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})' && ! git ls-files probe | grep -E '(^|/)local[.]properties$'",
+        "run": "git rev-parse --verify -q origin/main >/dev/null && test -d probe/engine && test -d probe/app && ! git diff --name-only --diff-filter=A origin/main...HEAD | grep -Ei '[.](wav|mp3|ogg|flac|m4a|aac|opus|aif|aiff|mid|midi|pcm|mp4|mov|webm|png|jpe?g|webp|gif|svg|bmp|ico|tif|tiff|heic|avif|html?|ttf|otf)$' && ! git ls-files probe/app/src probe/engine/src | grep -E '/res/(drawable|mipmap|raw|font)[^/]*/' && ! git diff origin/main...HEAD -- . ':(exclude).dev/changes/probe-audio-service/criteria.json' ':(exclude).dev/changes/probe-signal-core/criteria.json' | grep -En '^[+].*(/Users/|/home/[a-z]|[A-Za-z]:[\\\\]Users|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][a-z]{2,}|orca_session_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})' && ! git ls-files probe | grep -E '(^|/)local[.]properties$'",
         "expect": {
           "exit": 0
         }
@@ -222,52 +102,118 @@
       }
     },
     {
-      "id": "probe-android-command-documented",
-      "text": "Repository, where checked: .dev/project.md and .orpus/protocol/process-contract.md each have a line with the engine test and release build command labelled probe-only",
+      "id": "engine-jvm-tests-pass",
+      "text": "JVM, where checked: on an arm64 machine with JDK 17 and escape analysis off, all 28 named engine tests in 8 classes run and pass from a clean checkout: at least 28 testcases, none skipped, failed or errored, each named test present in its class's result file, and the engine build sets nothing that lets a failing or missing test pass or that makes Android stubs return defaults",
       "verify": {
         "kind": "command",
-        "run": "(for f in .dev/project.md .orpus/protocol/process-contract.md; do grep -F ':engine:testDebugUnitTest' \"$f\" | grep -F ':app:assembleRelease' | grep -qi 'probe-only' || { echo \"no probe-only line with the Android build command in $f\"; exit 1; }; done)",
+        "run": "test -f probe/engine/build.gradle.kts && u=$(uname -m) && { [ \"$u\" = arm64 ] || [ \"$u\" = aarch64 ]; } && ! grep -qE 'ignoreFailures|excludeTestsMatching|isReturnDefaultValues|failOnNoDiscoveredTests|failOnNoMatchingFilter|enabled *= *false' probe/engine/build.gradle.kts && grep -vE '^[[:space:]]*//' probe/engine/build.gradle.kts | grep -qE 'jvmArgs\\(\"-XX:-DoEscapeAnalysis\"\\)' && (cd probe && ./gradlew --no-daemon --no-build-cache :engine:testDebugUnitTest --rerun-tasks && r=engine/build/test-results/testDebugUnitTest && test \"$(grep -o '<testcase ' $r/TEST-*.xml | grep -c .)\" -ge 28 && ! grep -lE '<(skipped|failure|error)[ >/]' $r/TEST-*.xml && for t in CommandQueueTest.twoThreadsDeliverEveryCommandOnceInOrder CommandQueueTest.twoThreadsWithSlowProducer CommandQueueTest.twoThreadsWithSlowConsumer CommandQueueTest.fullQueueRefusesWithoutBlocking CommandQueueTest.secondProducerThreadIsRefused CommandQueueTest.secondConsumerThreadIsRefused CommandQueueTest.drainAllocatesNothing CommandValidationTest.invalidLevelSlotOrRoomNeverReachesQueue RenderLoopTest.commandsApplyOnlyBetweenBlocks RenderLoopTest.shortWriteIsCountedAndCompleted RenderLoopTest.writeErrorEndsTheLoopAndIsRecorded RenderLoopTest.steadyStateLoopAllocatesNothing RenderSessionTest.stopThenPlayKeepsOneLiveLoopAndOneRelease RenderSessionTest.playIsRefusedUntilEnded PeriodicSamplerTest.underrunDeltaIsRecordedEverySecondOfElapsedTime PeriodicSamplerTest.samplesContinueWhileRenderStalls PeriodicSamplerTest.timestampEveryTenSecondsCountsFailedReads EventRingTest.fullRingDropsAndCountsWithoutBlocking EventRingTest.recordsArriveInOrderAcrossThreads EventRingTest.everyRenderKindRoundTripsAllFields EventRingTest.secondProducerThreadIsRefused EventRingTest.mainThreadEventsNeverEnterTheRenderRing ExportSchemaTest.fieldOutsideAllowlistIsRefused ExportSchemaTest.deviceHeaderHoldsOnlyAllowlistedFields ExportSchemaTest.simulatedRunExportHasNoPersonalDataPatterns ExportSchemaTest.timesAreOffsetsFromRunStart ExportSchemaTest.invalidRunIdsAreRefused AudioConfigTest.declaredAudioValuesMatchBlueprint; do c=${t%%.*}; n=${t#*.}; grep -qE \"<testcase name=\\\"$n(\\(\\))?\\\"\" \"$r/TEST-quietnook.probe.engine.$c.xml\" || { echo \"missing test $t\"; exit 1; }; done)",
         "expect": {
           "exit": 0
         }
       }
     },
     {
-      "id": "emu-play-locked-smoke",
-      "text": "Emulator, where checked: on the dedicated API 37 probe AVD, the APK from the artifact plays after an adb PLAY with the Activity visible (state playing, at least 384 000 frames after 10 s, foreground service type 2), keeps the same run and process and renders at least 2 304 000 more frames during 60 s with the screen off, stops on STOP, and after a force-stop its export reads back with the schema header, the run ID, underrun, service and render records and no personal data pattern; no crash is logged",
+      "id": "handoff-two-threads",
+      "text": "JVM, where checked: a producer thread offers 1 000 000 commands derived from their sequence numbers, retrying each refused offer, while a consumer thread drains concurrently; the consumer receives exactly 1 000 000 commands, each once, in order, with every field consistent with its sequence number, within 60 s",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/CommandQueueTest.kt",
+        "name": "twoThreadsDeliverEveryCommandOnceInOrder"
+      }
+    },
+    {
+      "id": "render-loop-allocation-free",
+      "text": "JVM, where checked: ten seconds of render loop blocks with the core Mixer, a fake sink and commands in the queue allocate nothing on the rendering thread beyond the measured cost of reading the counter; the test first asserts that the test JVM runs with -XX:-DoEscapeAnalysis",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/RenderLoopTest.kt",
+        "name": "steadyStateLoopAllocatesNothing"
+      }
+    },
+    {
+      "id": "render-thread-stop-play",
+      "text": "JVM, where checked: with a sink that blocks in write until pause, Play, Stop and Play leave at most one live render loop at any time, each track is released exactly once by its own render thread, and the second Play starts only after the first loop reported that it ended",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/RenderSessionTest.kt",
+        "name": "stopThenPlayKeepsOneLiveLoopAndOneRelease"
+      }
+    },
+    {
+      "id": "export-allowlist",
+      "text": "JVM, where checked: the export serializer throws and writes nothing for a record kind or a field outside the allowlist of schema quietnook.probe.export/1",
+      "verify": {
+        "kind": "test",
+        "ref": "probe/engine/src/test/kotlin/quietnook/probe/engine/ExportSchemaTest.kt",
+        "name": "fieldOutsideAllowlistIsRefused"
+      }
+    },
+    {
+      "id": "named-tests-catch-breaks",
+      "text": "JVM, judged: four small breaks, each applied alone to a scratch copy of the head, make the named test fail: publishing the command ring's index before the record fields, applying commands in the middle of a block, dropping the rest of a short write, and accepting an unknown export field",
+      "verify": {
+        "kind": "judged",
+        "how": "Copy the head without changing the checkout: d=$(mktemp -d) && git archive HEAD probe | tar -x -C \"$d\". In $d/probe, apply each break alone, run the named test with ./gradlew --no-daemon :engine:testDebugUnitTest --tests '<class>.<test>', record the failing assertion, then undo the break. (1) In CommandQueue.offer, publish the new tail index before writing the record's five fields: CommandQueueTest.twoThreadsDeliverEveryCommandOnceInOrder fails. (2) In RenderLoop, render each block as two 240-frame calls and drain the command ring between them: RenderLoopTest.commandsApplyOnlyBetweenBlocks fails. (3) In RenderLoop, stop writing after the first short write of a block: RenderLoopTest.shortWriteIsCountedAndCompleted fails. (4) In ExportWriter or ExportSchema, accept a field that is not in the allowlist: ExportSchemaTest.fieldOutsideAllowlistIsRefused fails. Run on an arm64 machine. The criterion fails if any break leaves its test green, or if a break cannot be applied as written because the code is shaped differently; then name the break and what the code does instead. Delete $d at the end"
+      }
+    },
+    {
+      "id": "apk-builds-for-head",
+      "text": "Local build, where checked: the one APK build of the evaluation. On a clean checkout of the head, the release AAR and APK build for the head revision and leave every tracked file unchanged; the APK is signed by CN=Android Debug, its package is quietnook.internal.probe.nativeshell, its version name is m0- plus the first 12 characters of the head sha, minSdk 24, targetSdk 36, and it is not debuggable; the AAR holds classes.jar and a manifest; the APK is then copied to qn-probe-<head sha> in the temp folder with its SHA-256 recorded beside it, and the SHA-256 of the APK and the AAR is printed for the evaluation record. The other APK criteria, the rehearsal and the phone use this file",
       "verify": {
         "kind": "command",
-        "run": "test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && { [ -f \"$d/SHA256SUMS\" ] || gh run download --name \"probe-android-$h\" --dir \"$d\"; } && (cd \"$d\" && test -f probe-app-release.apk && test -f probe-engine-release.aar && test -f probe-core.jar && shasum -a 256 -c SHA256SUMS >/dev/null) && p=quietnook.internal.probe.nativeshell && u=\"content://$p.probe/status\" && rc=\"$p/quietnook.probe.engine.command.ProbeCommandReceiver\" && f() { adb -e shell content query --uri \"$u\" | tr -d '\\r' | tr ',' '\\n' | grep -oE \"(^| )$1=[^ ]+\" | head -n 1 | cut -d= -f2; } && [ \"$(adb -e get-state)\" = device ] && [ \"$(adb -e shell getprop ro.build.version.sdk | tr -d '\\r')\" = 37 ] && { adb -e uninstall $p >/dev/null 2>&1; true; } && adb -e install \"$d/probe-app-release.apk\" >/dev/null && adb -e logcat -b crash -c && adb -e shell am start -W -n $p/quietnook.probe.app.ProbeActivity >/dev/null && sleep 3 && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.PLAY >/dev/null && sleep 10 && [ \"$(f state)\" = playing ] && r=$(f run_id) && pid=$(f pid) && n1=$(f frames_rendered) && [ \"$n1\" -ge 384000 ] && [ \"$(f fgs_type)\" = 2 ] && adb -e shell dumpsys activity services $p | grep -q \"isForeground=true\" && adb -e shell input keyevent KEYCODE_SLEEP && sleep 60 && [ \"$(f run_id)\" = \"$r\" ] && [ \"$(f pid)\" = \"$pid\" ] && n2=$(f frames_rendered) && [ $((n2 - n1)) -ge 2304000 ] && [ \"$(f state)\" = playing ] && f underruns | grep -qE \"^[0-9]+$\" && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.STOP >/dev/null && sleep 3 && [ \"$(f state)\" = stopped ] && adb -e shell am force-stop $p && adb -e shell content read --uri \"content://$p.probe/run/$r\" > \"$d/emu-export.jsonl\" && head -n 1 \"$d/emu-export.jsonl\" | grep -qF '\"schema\":\"quietnook.probe.export/1\"' && grep -qF \"\\\"run_id\\\":\\\"$r\\\"\" \"$d/emu-export.jsonl\" && grep -qF '\"k\":\"underrun_sample\"' \"$d/emu-export.jsonl\" && grep -qF '\"k\":\"service\"' \"$d/emu-export.jsonl\" && grep -qF '\"k\":\"render_stats\"' \"$d/emu-export.jsonl\" && ! grep -qE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][a-z]{2,}|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|/data/|/storage/|/sdcard|/Users/' \"$d/emu-export.jsonl\" && [ \"$(adb -e logcat -d -b crash | grep -c $p)\" = 0 ] && adb -e uninstall $p >/dev/null && echo SMOKE OK",
+        "run": "test -f probe/app/build.gradle.kts && [ -z \"$(git status --porcelain -uno)\" ] && h=$(git rev-parse HEAD) && (cd probe && ./gradlew --no-daemon -q :engine:assembleRelease :app:assembleRelease -Pprobe.sourceRevision=\"$h\") && [ -z \"$(git status --porcelain -uno)\" ] && a=probe/app/build/outputs/apk/release/app-release.apk && b=\"$ANDROID_HOME/build-tools/37.0.0\" && \"$b/aapt2\" dump badging \"$a\" | grep -qF \"versionName='m0-$(printf %s \"$h\" | cut -c1-12)'\" && \"$b/apksigner\" verify --print-certs \"$a\" | grep -qF \"CN=Android Debug\" && x=$(\"$b/aapt2\" dump badging \"$a\") && printf \"%s\\n\" \"$x\" | grep -qF \"package: name='quietnook.internal.probe.nativeshell'\" && printf \"%s\\n\" \"$x\" | grep -qE \"^(minSdkVersion|sdkVersion):'24'\" && printf \"%s\\n\" \"$x\" | grep -qE \"^targetSdkVersion:'36'\" && ! printf \"%s\\n\" \"$x\" | grep -q application-debuggable && unzip -l probe/engine/build/outputs/aar/engine-release.aar | grep -qE \" classes[.]jar$\" && unzip -l probe/engine/build/outputs/aar/engine-release.aar | grep -qE \" AndroidManifest[.]xml$\" && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && mkdir -p \"$d\" && cp -f \"$a\" \"$d/probe.apk\" && (cd \"$d\" && shasum -a 256 probe.apk > probe.apk.sha256) && echo \"APK folder: $d\" && cat \"$d/probe.apk.sha256\" && shasum -a 256 probe/engine/build/outputs/aar/engine-release.aar && echo APK BUILT FOR HEAD",
         "expect": {
-          "contains": "SMOKE OK"
+          "contains": "APK BUILT FOR HEAD"
+        }
+      }
+    },
+    {
+      "id": "apk-manifest-exact",
+      "text": "Local build, where checked: the APK recorded by apk-builds-for-head for this head (same SHA-256, version name from this head) has a merged manifest that requests exactly FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK and the app's DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; exports exactly the launcher Activity and the DUMP-protected probe receiver, probe provider and profile install receiver; keeps the session service unexported with type mediaPlayback and only the media3 session action; has no BluetoothValidationActivity, no MEDIA_BUTTON or MediaBrowserService action, backup off and data extraction rules set; and the repository's CI check script accepts this manifest and refuses a copy with an INTERNET permission added",
+      "verify": {
+        "kind": "command",
+        "run": "test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && a=\"$d/probe.apk\" && test -f \"$a\" && (cd \"$d\" && shasum -a 256 -c probe.apk.sha256 >/dev/null) && b=\"$ANDROID_HOME/build-tools/37.0.0\" && \"$b/aapt2\" dump badging \"$a\" | grep -qF \"versionName='m0-$(printf %s \"$h\" | cut -c1-12)'\" && d=$(mktemp -d) && \"$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer\" manifest print \"$a\" > \"$d/m.xml\" && python3 -I -c 'import sys,xml.etree.ElementTree as E;A=\"{http://schemas.android.com/apk/res/android}\";r=E.parse(sys.argv[1]).getroot();P=sys.argv[2];app=r.find(\"application\");perms=sorted(e.get(A+\"name\") for e in r.iter(\"uses-permission\"));want=sorted([\"android.permission.FOREGROUND_SERVICE\",\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\",P+\".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION\"]);ex=sorted(c.tag+\" \"+str(c.get(A+\"name\"))+\" \"+str(c.get(A+\"permission\")) for c in app if c.get(A+\"exported\")==\"true\");wantex=sorted([\"activity quietnook.probe.app.ProbeActivity None\",\"receiver quietnook.probe.engine.command.ProbeCommandReceiver android.permission.DUMP\",\"provider quietnook.probe.engine.export.ProbeExportProvider android.permission.DUMP\",\"receiver androidx.profileinstaller.ProfileInstallReceiver android.permission.DUMP\"]);svc=[c for c in app.iter(\"service\") if c.get(A+\"name\")==\"quietnook.probe.engine.session.ProbeSessionService\"];acts=[a.get(A+\"name\") for s in svc for a in s.iter(\"action\")];prov=[c for c in app.iter(\"provider\") if c.get(A+\"name\")==\"quietnook.probe.engine.export.ProbeExportProvider\"];ok=[r.get(\"package\")==P,perms==want,not list(r.iter(\"uses-permission-sdk-23\")),app.get(A+\"allowBackup\")==\"false\",app.get(A+\"debuggable\") in (None,\"false\"),app.get(A+\"dataExtractionRules\") is not None,ex==wantex,len(svc)==1 and svc[0].get(A+\"exported\")==\"false\" and str(svc[0].get(A+\"foregroundServiceType\")).lower() in (\"mediaplayback\",\"2\",\"0x2\",\"0x00000002\") and acts==[\"androidx.media3.session.MediaSessionService\"],len(prov)==1 and prov[0].get(A+\"authorities\")==P+\".probe\" and prov[0].get(A+\"grantUriPermissions\") in (None,\"false\"),not any(\"BluetoothValidationActivity\" in str(c.get(A+\"name\")) for c in app.iter(\"activity\")),not any(a.get(A+\"name\")==\"android.intent.action.MEDIA_BUTTON\" for a in r.iter(\"action\")),not any(a.get(A+\"name\")==\"android.media.browse.MediaBrowserService\" for a in r.iter(\"action\"))];print(\"manifest rules\", ok, perms, ex);sys.exit(0 if all(ok) else 1)' \"$d/m.xml\" quietnook.internal.probe.nativeshell && python3 -I probe/scripts/check_apk_manifest.py --xml \"$d/m.xml\" && python3 -I -c 'import sys;s=open(sys.argv[1]).read();i=s.index(\"<application\");open(sys.argv[2],\"w\").write(s[:i]+\"<uses-permission xmlns:android=\\\"http://schemas.android.com/apk/res/android\\\" android:name=\\\"android.permission.INTERNET\\\"/>\"+s[i:])' \"$d/m.xml\" \"$d/bad.xml\" && ! python3 -I probe/scripts/check_apk_manifest.py --xml \"$d/bad.xml\" && echo MANIFEST EXACT",
+        "expect": {
+          "contains": "MANIFEST EXACT"
+        }
+      }
+    },
+    {
+      "id": "emu-play-stop-lock-kill",
+      "text": "Emulator, where checked: on the dedicated API 37 AVD qn-probe-37, the APK recorded by apk-builds-for-head for this head (same SHA-256, version name from this head) plays after an adb PLAY with the Activity visible (state playing, at least 384 000 frames after 10 s, foreground service type 2), stops on STOP and leaves the foreground, plays again in the same run and process, and with AC power off and the screen off keeps the same run and process, foreground type 2 and at least 0.99 x 48 000 frames per elapsed second over 60 s; after a force-stop without STOP, its export reads back with the schema header, the run ID, a device record and screen-off, power-off, timestamp, device sample, route, state sample, underrun sample, render stats, foreground service, two play, stop, loop ended and track records, its last record at most 3 s older than the last status read, and no personal data pattern; the next process records the previous exit; no crash is logged; AC power is restored and the app removed",
+      "verify": {
+        "kind": "command",
+        "run": "p=quietnook.internal.probe.nativeshell; (test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && a=\"$d/probe.apk\" && test -f \"$a\" && (cd \"$d\" && shasum -a 256 -c probe.apk.sha256 >/dev/null) && b=\"$ANDROID_HOME/build-tools/37.0.0\" && \"$b/aapt2\" dump badging \"$a\" | grep -qF \"versionName='m0-$(printf %s \"$h\" | cut -c1-12)'\" && u=\"content://$p.probe/status\" && rc=\"$p/quietnook.probe.engine.command.ProbeCommandReceiver\" && d=$(mktemp -d) && g() { adb -e shell content query --uri \"$u\" | tr -d '\\r' | tr ',' '\\n'; } && v() { printf '%s\\n' \"$2\" | grep -oE \"(^| )$1=[^ ]+\" | head -n 1 | cut -d= -f2; } && f() { v \"$1\" \"$(g)\"; } && [ \"$(adb -e emu avd name | head -n 1 | tr -d '\\r')\" = qn-probe-37 ] && [ \"$(adb -e shell getprop ro.build.version.sdk | tr -d '\\r')\" = 37 ] && { adb -e uninstall $p >/dev/null 2>&1; true; } && adb -e install \"$a\" >/dev/null && adb -e logcat -b crash -c && adb -e shell am start -W -n $p/quietnook.probe.app.ProbeActivity >/dev/null && sleep 3 && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.PLAY >/dev/null && sleep 10 && s=$(g) && [ \"$(v state \"$s\")\" = playing ] && r=$(v run_id \"$s\") && pid=$(v pid \"$s\") && [ \"$(v frames_rendered \"$s\")\" -ge 384000 ] && [ \"$(v fgs_type \"$s\")\" = 2 ] && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.STOP >/dev/null && sleep 3 && s=$(g) && [ \"$(v state \"$s\")\" = stopped ] && [ \"$(v fgs_type \"$s\")\" != 2 ] && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.PLAY >/dev/null && sleep 5 && s=$(g) && [ \"$(v state \"$s\")\" = playing ] && [ \"$(v run_id \"$s\")\" = \"$r\" ] && [ \"$(v pid \"$s\")\" = \"$pid\" ] && [ \"$(v fgs_type \"$s\")\" = 2 ] && adb -e emu power ac off >/dev/null && adb -e emu power status discharging >/dev/null && adb -e shell input keyevent KEYCODE_SLEEP && sleep 2 && s=$(g) && n1=$(v frames_rendered \"$s\") && e1=$(v elapsed_ns \"$s\") && sleep 60 && s=$(g) && n2=$(v frames_rendered \"$s\") && e2=$(v elapsed_ns \"$s\") && [ \"$(v run_id \"$s\")\" = \"$r\" ] && [ \"$(v pid \"$s\")\" = \"$pid\" ] && [ \"$(v state \"$s\")\" = playing ] && [ \"$(v fgs_type \"$s\")\" = 2 ] && [ $(( 1000000000 * (n2 - n1) )) -ge $(( 47520 * (e2 - e1) )) ] && lt=$(v run_elapsed_ns \"$s\") && adb -e shell am force-stop $p && sleep 2 && adb -e shell content read --uri \"content://$p.probe/run/$r\" > \"$d/kill.jsonl\" && python3 -I -c 'import json,re,sys;t=open(sys.argv[1]).read();L=[json.loads(x) for x in t.splitlines() if x.strip()];h=L[0];R=L[1:];n=lambda k,**w:sum(1 for x in R if x.get(\"k\")==k and all(x.get(a)==b for a,b in w.items()));ok=[h.get(\"schema\")==\"quietnook.probe.export/1\",h.get(\"run_id\")==sys.argv[2],R[0].get(\"k\")==\"device\",n(\"screen\",on=0)>=1,n(\"power\",connected=0)>=1,n(\"timestamp\",ok=1)>=1,n(\"device_sample\")>=1,n(\"route\")>=1,n(\"state_sample\",fgs_type=2,playing=1)>=1,n(\"underrun_sample\",ok=1)>=1,n(\"render_stats\")>=1,n(\"service\",state=\"foreground\")>=1,n(\"play\")>=2,n(\"stop\")>=1,n(\"loop_ended\",reason=\"stopped\")>=1,n(\"track\")>=1,max(x.get(\"t\",0) for x in R)>=int(sys.argv[3])-3000000000,not re.search(\"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][a-z]{2,}|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|/data/|/storage/|/sdcard|/Users/\",t)];print(\"export rules\",ok);sys.exit(0 if all(ok) else 1)' \"$d/kill.jsonl\" \"$r\" \"$lt\" && r2=$(f run_id) && [ -n \"$r2\" ] && [ \"$r2\" != \"$r\" ] && adb -e shell content read --uri \"content://$p.probe/run/$r2\" | grep -qF '\"k\":\"prev_exit\"' && [ \"$(adb -e logcat -d -b crash | grep -c $p)\" = 0 ] && echo EMU LIFECYCLE OK); rc=$?; if [ \"$(adb -e emu avd name 2>/dev/null | head -n 1 | tr -d '\\r')\" = qn-probe-37 ]; then adb -e emu power ac on; adb -e emu power status charging; adb -e uninstall $p; fi >/dev/null 2>&1; [ \"$rc\" -eq 0 ]",
+        "expect": {
+          "contains": "EMU LIFECYCLE OK"
         }
       }
     },
     {
       "id": "emu-play-refused-in-background",
-      "text": "Emulator, where checked: on the probe AVD, an adb PLAY sent while no Activity of the app is visible does not play (no frames rendered), is logged as play_refused_background, and causes no crash",
+      "text": "Emulator, where checked: on the AVD qn-probe-37, with the APK recorded by apk-builds-for-head for this head, an adb PLAY sent while no Activity of the app is visible does not play (no frames rendered), is logged as play_refused_background, and causes no crash",
       "verify": {
         "kind": "command",
-        "run": "test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && { [ -f \"$d/SHA256SUMS\" ] || gh run download --name \"probe-android-$h\" --dir \"$d\"; } && (cd \"$d\" && test -f probe-app-release.apk && test -f probe-engine-release.aar && test -f probe-core.jar && shasum -a 256 -c SHA256SUMS >/dev/null) && p=quietnook.internal.probe.nativeshell && u=\"content://$p.probe/status\" && rc=\"$p/quietnook.probe.engine.command.ProbeCommandReceiver\" && f() { adb -e shell content query --uri \"$u\" | tr -d '\\r' | tr ',' '\\n' | grep -oE \"(^| )$1=[^ ]+\" | head -n 1 | cut -d= -f2; } && [ \"$(adb -e get-state)\" = device ] && [ \"$(adb -e shell getprop ro.build.version.sdk | tr -d '\\r')\" = 37 ] && { adb -e uninstall $p >/dev/null 2>&1; true; } && adb -e install \"$d/probe-app-release.apk\" >/dev/null && adb -e logcat -b crash -c && adb -e shell am start -W -n $p/quietnook.probe.app.ProbeActivity >/dev/null && sleep 3 && adb -e shell input keyevent KEYCODE_HOME && sleep 3 && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.PLAY >/dev/null && sleep 5 && s=$(f state) && [ \"$s\" != playing ] && [ \"$(f frames_rendered)\" = 0 ] && r=$(f run_id) && [ -n \"$r\" ] && adb -e shell content read --uri \"content://$p.probe/run/$r\" | grep -qF '\"k\":\"play_refused_background\"' && [ \"$(adb -e logcat -d -b crash | grep -c $p)\" = 0 ] && adb -e uninstall $p >/dev/null && echo BACKGROUND OK",
+        "run": "p=quietnook.internal.probe.nativeshell; (test -f probe/app/build.gradle.kts && h=$(git rev-parse HEAD) && d=\"${TMPDIR:-/tmp}/qn-probe-$h\" && a=\"$d/probe.apk\" && test -f \"$a\" && (cd \"$d\" && shasum -a 256 -c probe.apk.sha256 >/dev/null) && b=\"$ANDROID_HOME/build-tools/37.0.0\" && \"$b/aapt2\" dump badging \"$a\" | grep -qF \"versionName='m0-$(printf %s \"$h\" | cut -c1-12)'\" && u=\"content://$p.probe/status\" && rc=\"$p/quietnook.probe.engine.command.ProbeCommandReceiver\" && d=$(mktemp -d) && g() { adb -e shell content query --uri \"$u\" | tr -d '\\r' | tr ',' '\\n'; } && v() { printf '%s\\n' \"$2\" | grep -oE \"(^| )$1=[^ ]+\" | head -n 1 | cut -d= -f2; } && f() { v \"$1\" \"$(g)\"; } && [ \"$(adb -e emu avd name | head -n 1 | tr -d '\\r')\" = qn-probe-37 ] && [ \"$(adb -e shell getprop ro.build.version.sdk | tr -d '\\r')\" = 37 ] && { adb -e uninstall $p >/dev/null 2>&1; true; } && adb -e install \"$a\" >/dev/null && adb -e logcat -b crash -c && adb -e shell am start -W -n $p/quietnook.probe.app.ProbeActivity >/dev/null && sleep 3 && adb -e shell input keyevent KEYCODE_HOME && sleep 3 && adb -e shell am broadcast -n \"$rc\" -a quietnook.probe.action.PLAY >/dev/null && sleep 5 && s=$(g) && [ \"$(v state \"$s\")\" != playing ] && [ \"$(v frames_rendered \"$s\")\" = 0 ] && r=$(v run_id \"$s\") && [ -n \"$r\" ] && adb -e shell content read --uri \"content://$p.probe/run/$r\" | grep -qF '\"k\":\"play_refused_background\"' && [ \"$(adb -e logcat -d -b crash | grep -c $p)\" = 0 ] && echo BACKGROUND REFUSED OK); rc=$?; if [ \"$(adb -e emu avd name 2>/dev/null | head -n 1 | tr -d '\\r')\" = qn-probe-37 ]; then adb -e emu power ac on; adb -e emu power status charging; adb -e uninstall $p; fi >/dev/null 2>&1; [ \"$rc\" -eq 0 ]",
         "expect": {
-          "contains": "BACKGROUND OK"
+          "contains": "BACKGROUND REFUSED OK"
         }
       }
     },
     {
-      "id": "trial-procedure-followable",
-      "text": "Phone procedure, judged: trial.md gives every step of the early device check as an exact command or action (install, start, lock, unplug, replug, collect, stop, uninstall, restore of every changed setting), lists what is recorded, and tells pass, fail and can't check yet apart by written rules for survival, underruns and clock drift; phone results are not merge criteria",
+      "id": "trial-rehearsed-on-avd",
+      "text": "Emulator, judged: sections 3.2 to 3.10 and 4 of trial.md run on the AVD qn-probe-37 with the substitutions of section 5 and a 3-minute window; every step runs or uses its stated fallback; every changed setting is restored; the reader prints all 10 result rows; and the reader never prints Pass for a row whose evidence was removed or spoiled",
       "verify": {
         "kind": "judged",
-        "how": "Read .dev/changes/probe-audio-service/trial.md beside the emulator run. Check that each step names its exact adb command or physical action, that every setting changed in 3.4 is recorded in 3.2 and restored in 3.10, that the collected files stay outside the repository, and that the table in section 4 decides each result without guessing. Run sections 1, 3.3 and 3.10 against the probe AVD with adb -e in place of adb -d where the emulator supports the command, and note any command that does not run"
+        "how": "Use the APK recorded by apk-builds-for-head for this head (trial.md section 1) and follow sections 3.2 to 3.10 and 4 against the AVD qn-probe-37, with the substitutions of section 5, writing the sheet as you go. Record which fallbacks you used and any command that did not run. Check that the reader prints the 10 rows of section 4, that Window, Heard, Volume, Survival and Continuity read Pass, and that each value of 3.2 reads the same after 3.10. Then, in the same temp folder, make three spoiled copies and run the reader on each: (a) the export with every state_sample and underrun_sample record removed from a 30 s stretch inside the window: Survival or Underruns must read Fail; (b) sample B with frames_rendered lowered by 1 % of the frames between A and B: Continuity must read Fail; (c) the export with every route record and every route_type field removed: Route must read Can't check yet. The criterion fails if a step could not be followed without guessing, if a setting was not restored, or if any spoiled copy prints Pass for the spoiled row"
       }
     },
     {
       "id": "evidence-boundary-stated",
-      "text": "Judged: the PR body, trial.md and every engine test file state that JVM, CI and emulator results and the early device check are engineering evidence only, do not count for QN-01, QN-02 or an M0 threshold, and that the early check's numbers are never reported for either candidate",
+      "text": "Judged: the PR body, trial.md and the header of every engine test file state that JVM, CI and emulator results and the early device check are engineering evidence only, do not count for QN-01, QN-02 or an M0 threshold, and that the early check's numbers are never reported for either candidate; the PR body and trial.md also say that without a recorder the early check shows audio submitted and presented, not heard throughout",
       "verify": {
         "kind": "judged",
-        "how": "Read the PR body, the opening of trial.md and the header comment of each file under probe/engine/src/test, and confirm each says so"
+        "how": "Read the PR body and the opening of trial.md and confirm each says so. For the test files, run from the repository root: (n=0; for f in $(find probe/engine/src/test -name '*.kt' | sort); do n=$((n+1)); h=$(head -n 20 \"$f\"); printf '%s\\n' \"$h\" | grep -qi 'engineering evidence only' && printf '%s\\n' \"$h\" | grep -q 'QN-01' && printf '%s\\n' \"$h\" | grep -q 'QN-02' && printf '%s\\n' \"$h\" | grep -q 'M0' || { echo \"no evidence boundary in the header of $f\"; exit 1; }; done; [ \"$n\" -ge 8 ] && echo HEADERS OK) and confirm it prints HEADERS OK, then read one header to confirm the wording is a statement, not a stray keyword"
       }
     }
   ]

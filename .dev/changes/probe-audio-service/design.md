@@ -2,31 +2,39 @@
 
 **Type**: Feature · **Change-id**: probe-audio-service · **Size**: Large · **Path**: Architectural (new subsystem: the first Android modules)
 
+Revised 2026-12-30 after the critique of 062fe0e, the lead's decisions and the Owner's decision on publication.
+
 ## Overview
-Change 2 of the M0 plan puts the change 1 signal core on an Android device. The AAR owns everything both M0 shells will share: render thread, command hand-off, media session service, instruments, log and export. The APK is a bare Compose screen over it. CI produces the one APK that the tester and the Owner's phone install. Details, tables and phases are in [blueprint](blueprint.md); the phone procedure is in [trial](trial.md).
+Change 2 of the M0 plan puts the change 1 signal core on an Android device. The AAR owns everything both M0 shells will share: render thread, command hand-off, media session service, instruments, log and export. The APK is a bare platform Activity with plain Views: Play, Stop, a status line and one fixed preset. CI builds and checks both and publishes nothing. The tester builds the APK once per head, and the emulator checks, the AVD rehearsal and the Owner's phone use that one file. Details, tables and phases are in [blueprint](blueprint.md); the phone procedure is in [trial](trial.md).
 
 ## Components
 
 | Component | Thread | Role |
 |---|---|---|
-| `ProbeActivity`, `ProbeScreen` (app) | Main | Controls and status; reports visibility |
-| `ProbeCommandReceiver` (engine) | Main | adb commands, `DUMP` only |
-| `ProbeController` (engine) | Main | Single producer: validates, refuses background Play, enqueues, drives the `MediaController` |
-| `CommandQueue` | Main to render | Lock-free SPSC ring, 256 records |
-| `ProbeSessionService`, `ProbePlayer` | Main | Media3 session and foreground state; start and stop the render thread |
-| `RenderThread`, `RenderLoop`, `AudioTrackSink`, core `Mixer` | Render | Drain, render, write, instrument |
-| `EventRing` | Render to logger | Lock-free SPSC ring, 4 096 records, drop and count |
-| `LoggerThread`, `DeviceSampler`, `ExitReasons` | Logger | JSON lines through the allowlist, device samples |
+| `ProbeActivity` (app) | Main | Play, Stop, status; reports visibility |
+| `ProbeCommandReceiver` (engine) | Main | adb PLAY and STOP, `DUMP` only |
+| `ProbeController` (engine) | Main | Refuses background Play and Play before the last loop ended; drives the `MediaController`; sends the preset into a new ring at Play |
+| `CommandQueue` | Main to render | Lock-free SPSC ring, 256 records of 5 longs; records its producer and consumer threads and refuses others |
+| `ProbeSessionService`, `ProbePlayer` | Main | Media3 session; one-item playlist, `STATE_READY` with `playWhenReady` while playing; foreground timeout 0 |
+| `RenderSession`, `RenderThread`, `RenderLoop`, `AudioTrackSink`, core `Mixer` | Render | One loop per Play: create the track, drain, render, write, release in `finally`, post "ended" |
+| `RenderEventRing` | Render to logger | Lock-free SPSC ring, 4 096 records of 10 longs, render kinds only, drop and count |
+| `MainEventQueue` | Main to logger | Locked bounded queue for lifecycle and command events |
+| `LoggerThread`, `PeriodicSampler`, `AndroidProbes`, `ExitReasons` | Logger | Drains both sources, samples by elapsed time, writes each batch through the allowlist |
 | `ProbeExportProvider` | Binder | Status row and `run/<id>`, `DUMP` only |
 
 ## Data Flow
-Screen or adb → `ProbeController` (main) → `CommandQueue` → render thread applies between blocks → `Mixer.render` → `AudioTrack.write` (blocking). Render thread → `EventRing` → logger thread → `files/probe-runs/<run id>.jsonl` → provider → `adb shell content read`.
+Screen or adb → `ProbeController` (main) → Media3 player → `RenderSession` starts a render thread with a new `Mixer` and a new `CommandQueue` holding the preset → the render thread applies commands between blocks → `Mixer.render` → `AudioTrack.write` (blocking). Render thread → `RenderEventRing`; main thread → `MainEventQueue`; both → logger thread, which adds its own samples (underruns, state, timestamps, device) → `files/probe-runs/<run id>.jsonl` → provider → `adb shell content read`.
+
+Stop: main sets the stop flag and calls `pause()` → the render thread leaves its loop, releases the track, records `loop_ended` → posts "ended" → main accepts the next Play.
 
 ## Key Decisions
-1. **Single producer on the main thread.** The screen, the receiver and the service all run on the main looper, so one SPSC ring is enough and the render thread never locks. A second producer thread is an error, tested.
-2. **Play only while visible.** Starting the foreground service from the background fails on API 31+ and Android 17 audio needs a visible Activity or a foreground service; refusing early makes the failure a logged event, not a crash.
-3. **Unexported session service with one action.** Narrowest declaration that lets the app's own `MediaController` find the session; no playback resumption (Q3).
-4. **A run is a process lifetime.** The run ID and the log file start with the process, so survival reads as "same run ID and PID", and a stopped run is still exported from a new process by its ID.
-5. **Exact manifest checked on the built APK.** Library manifests add a network permission and an exported activity; the check reads the merged result, not the source.
-6. **CI artifact named by head, debug-signed on the runner.** The tester and the phone use the same bytes; no key is stored anywhere.
-7. **Compose BOM 2026.09.00.** The newest BOM whose AARs fit compileSdk 37.0 and AGP 9.2.1.
+1. **Single producer per ring, checked.** The command ring has one producer (main) and one consumer (the render thread of the current loop), both recorded; the render ring has one producer (the render thread). Main-thread events take a locked queue the render thread never touches. A wrong thread throws, tested.
+2. **The render thread owns its track.** Only it creates, writes and releases the `AudioTrack`; Stop never joins on main; Play waits for "ended". This rules out a release during a write and two live loops (critique B5).
+3. **Play only while visible.** Starting the foreground service from the background fails on API 31+ and Android 17 audio needs a visible Activity or a foreground service; refusing early makes the failure a logged event, not a crash.
+4. **Unexported session service with one action.** Narrowest declaration that lets the app's own `MediaController` find the session; no playback resumption (Q3).
+5. **A run is a process lifetime.** The run ID and the log file start with the process, so survival reads as "same run ID and PID", and a run is still exported from a new process by its ID. The logger writes after every drain, so a kill loses at most the last second.
+6. **Samples by elapsed time, not by frames.** A stalled render thread still produces underrun and state samples, so a stall shows as a gap in frames, not as missing evidence.
+7. **Positive evidence for every trial result.** The phone procedure needs records that show the process alive, in the foreground, rendering in real time on the built-in speaker, plus the Owner hearing it; a missing record never passes.
+8. **Exact manifest checked on the built APK.** Library manifests add a network permission and an exported activity; the check reads the merged result, not the source, and CI runs the same rules.
+9. **No APK on GitHub.** The Owner allows no artifact or release because the repository is public. CI prints SHA-256 values only; the tester's one build per head is the file every APK check and the phone use, checked by version name and SHA-256.
+10. **Plain Views now, Compose in change 2b.** The trial needs two buttons; Compose arrives with the screen that has the sliders (lead decision Q14).
