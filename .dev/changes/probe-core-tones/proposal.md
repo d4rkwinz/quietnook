@@ -48,7 +48,13 @@ The M0 builder, who needs headroom on the render thread for change 2. The tester
 - Public repository: no machine paths, emails or session IDs.
 
 ### Open Questions
-- Q1. Which reference does "the direct formula, long runs included" mean? Today's formula takes the phase from `frame * f / sr` with a `Long` frame (`Sine.kt:27-28`). It loses fractional bits as the frame grows. Against the table, 5 of 10 tones differ in some samples after 10 minutes, and all 10 differ after 24 hours (scratch run in [analysis.md](analysis.md)). No periodic table can equal it bit for bit there. This proposal compares long runs with the formula at the frame reduced modulo 4 800, the exact-phase signal. It compares the first 960 000 frames with the unreduced formula.
+All three were answered by the lead on 2026-12-30, before approval:
+- Q1: yes, as proposed: long runs against the formula at the frame reduced modulo 4 800, the first 960 000 frames against the unreduced formula.
+- Q2: one table per `Sine`. The PR claims no figure for a phone, because 25 tables may not fit a phone core's cache.
+- Q3: `measure.md` in the change folder.
+
+The questions as they were asked:
+- Q1. Which reference does "the direct formula, long runs included" mean? Today's formula takes the phase from `frame * f / sr` with a `Long` frame (`Sine.kt:27-28`). It loses fractional bits as the frame grows. The table equals it for at least the first 20 s; the first difference is at about 90 s (1 460 Hz). Against the table, 4 of 10 tones differ in some samples after 10 minutes, and all 10 differ after 24 hours (scratch run in [analysis.md](analysis.md)). No periodic table can equal it bit for bit there. This proposal compares long runs with the formula at the frame reduced modulo 4 800, the exact-phase signal. It compares the first 960 000 frames with the unreduced formula.
   - If the unreduced formula is required over long runs: the table cannot meet it. Only the exact-phase reading or a shorter "long run" (at most 960 000 frames) is possible, and criterion `tone-table-exact` changes.
 - Q2. Should each `Sine` own its table, or should tables be shared per tone? This proposal gives each `Sine` its own table: 50 per mixer, about 940 KiB, built once. Sharing would need 10 tables, about 190 KiB.
   - If shared: `Bus` builds its `RoomSet`s itself (`Bus.kt:11-12`), so the tables must come in from `Mixer`. Tests build `Bus(profile)` directly (`RoomSwitchTest.kt:28`), so `Bus` keeps a default.
@@ -94,7 +100,7 @@ The M0 builder, who needs headroom on the render thread for change 2. The tester
 | Risk | Mitigation |
 |------|------------|
 | Unsettled request cause: the tones are most of the render CPU [Speculative] | Task 1.1 measures before and task 1.2 after, with the same program. If the drop is small, the PR says so with both figures. No test sets a limit |
-| After 20 s of render the table no longer equals today's output | The difference is the old formula's rounding drift; the table is the exact-phase signal (Q1) |
+| After a long render the table no longer equals today's output: equal for at least the first 20 s; the first difference is at about 90 s (1 460 Hz) | The difference is the old formula's rounding drift; the table is the exact-phase signal (Q1) |
 | The 60-minute test is slow on a C1-only test JVM | About 1.7 G table reads. If it takes more than about 10 s, the PR states the time and the lead decides |
 | A tone added later that is not a multiple of 10 Hz is refused | Intended. The refusal message names the rule |
 

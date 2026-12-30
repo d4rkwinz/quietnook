@@ -24,7 +24,7 @@
 | `.dev/changes/probe-signal-core/tasks.md` | Line 95: "most likely" | 3 |
 
 ## Data Model and Interface Changes
-None for a caller of `Mixer`. `Sine` keeps its constructor and `Generator` interface; it now throws `IllegalArgumentException` for a frequency that does not complete a whole number of cycles in 4 800 frames. `ProbeProfile` throws for the two new cases. No change to the samples of any accepted tone within the first 960 000 frames; after that the output stays exactly periodic where the old formula drifted by rounding.
+One for a caller of `Mixer`: with the default tones, a profile at 44 100, 96 000 or 192 000 Hz was accepted on `main` and now throws at construction, because not every tone completes a whole number of cycles in 4 800 frames at that rate. The declared rate is 48 000 Hz, so the audio-service change opens its output at 48 kHz, not at the native rate of the device. `Sine` keeps its constructor and `Generator` interface; it now throws `IllegalArgumentException` for a frequency that does not complete a whole number of cycles in 4 800 frames. `ProbeProfile` throws for the two new cases. No change to the samples of any accepted tone within the first 960 000 frames; after that the output stays exactly periodic where the old formula drifted by rounding.
 
 ## Errors and Edge Cases
 - A tone that does not fit (for example 875 Hz or 1 005 Hz at 48 kHz): `Sine` throws at construction, so `Mixer(profile)` with such a profile throws before any render.
@@ -72,7 +72,7 @@ None for a caller of `Mixer`. `Sine` keeps its constructor and `Generator` inter
 | Risk | Mitigation |
 |------|------------|
 | The long run makes the suite slow under C1 only | 60 min × 10 tones is about 1.7 G table reads; if the test takes more than about 10 s, render the tones in one pass of 4 096-frame blocks and say the time in the PR |
-| Table output differs from today's output after 20 s of render | The difference is the old formula's rounding drift (analysis); the table is the exact-phase signal. Open Question 1 |
+| Table output differs from today's output after a long render: equal for at least the first 20 s; the first difference is at about 90 s (1 460 Hz) | The difference is the old formula's rounding drift (analysis); the table is the exact-phase signal. Open Question 1 |
 | The 5.39 % figure was taken with another program | Both figures come from the same program in `measure.md`, run on the same machine |
 
 ## Open Questions

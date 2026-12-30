@@ -1,12 +1,12 @@
 # Tasks: probe-core-tones
 
-## Progress: [6/8]
+## Progress: [8/8]
 
 Every Gradle run: pure JVM `probe/core` only, one at a time, `--no-daemon --max-workers=2`, at most 1 GB of heap, and only behind a guard that stops the command when an emulator (qemu) or another Gradle build is running.
 
 ## 1. Tone tables
 
-- [ ] 1.1 Write `.dev/changes/probe-core-tones/measure.md`: a short program that renders five buses (alternating rooms, all slots at 100, bed on) for 60 s of audio in 480-frame blocks after a 10 s warm-up, reads the thread CPU time with `ThreadMXBean`, and prints it as a percentage of one core; how to run it against the compiled `probe/core` classes; the machine. Run it on `main` (5841e04) and record the figure. · Check: `measure.md` holds the program, the run command and the first figure, with no machine path.
+- [x] 1.1 Write `.dev/changes/probe-core-tones/measure.md`: a short program that renders five buses (alternating rooms, all slots at 100, bed on) for 60 s of audio in 480-frame blocks after a 10 s warm-up, reads the thread CPU time with `ThreadMXBean`, and prints it as a percentage of one core; how to run it against the compiled `probe/core` classes; the machine. Run it on `main` (5841e04) and record the figure. · Check: `measure.md` holds the program, the run command and the first figure, with no machine path.
 - [x] 1.2 Add `directSine(frequencyHz, sampleRate, frame)` to `TestSignals.kt`: the formula of change 1, `(StrictMath.sin(2π · frac(frame · f / sr))).toFloat()`. Write `SineTableTest.kt` with the evidence header and the tests `sineEqualsDirectFormulaOverTwoHundredTableLengths`, `sineStaysOnExactPhaseOverLongRunsAndAfterReset` and `toneThatDoesNotFitTheTableIsRefused`; see the second and third fail on `main`. Then change `Sine.kt`: `TABLE_FRAMES = 4_800`, the fit `require`, the table filled in `init`, an `Int` index wrapping at 4 800, `render` reading the table only. Run the program of 1.1 again and record the second figure in `measure.md`. · Test: `probe/core/src/test/kotlin/quietnook/probe/core/SineTableTest.kt`
 
 ## 2. Tighter checks
@@ -19,7 +19,7 @@ Every Gradle run: pure JVM `probe/core` only, one at a time, `--no-daemon --max-
 ## 3. Text and handoff
 
 - [x] 3.1 In change 1's folder: spec line 74 says one bus is active once the retirement interval has passed, counted from the start of the last incoming bus (a request that waited starts later than its switch call); tasks line 95 says the bytes "most likely" come from HotSpot's C2 path, by the reviewer's reading. · Check: criterion `change1-text-fixed`.
-- [ ] 3.2 Run every command criterion of `criteria.json`, `node .github/scripts/check-links.cjs`, `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` and the naming check; open the PR with both CPU figures in its body. · Check: all exit 0; CI `probe-core` and `naming` green on the head.
+- [x] 3.2 Run every command criterion of `criteria.json`, `node .github/scripts/check-links.cjs`, `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` and the naming check; open the PR with both CPU figures in its body. · Check: all exit 0; CI `probe-core` and `naming` green on the head.
 
 ---
 
@@ -44,3 +44,5 @@ Every Gradle run: pure JVM `probe/core` only, one at a time, `--no-daemon --max-
   - the index not kept between calls: `sineEqualsDirectFormulaOverTwoHundredTableLengths` and `sineIsPhaseContinuousAcrossBlocks`;
   - the table wrapping one frame early: both bit-exactness tests.
 - `SineTableTest` took 6.5 s in a direct C1-only JVM, start included, at a load average near 90.
+- Review of PR #4 at 982d3a2 (non-blocking findings): the refusal tests gained `Sine(1_001.0, 48 000)`, `Sine(1_000.0, 44_100)`, a ceiling of 0.1 dBFS and of the smallest positive double, and a profile with floor −10 dB above top −30 dB. These kill five more mutants: a fit check that tolerates any miss below half a cycle, one that always divides by 48 000, one that only asks for a multiple of 10 Hz, a level check against 0 instead of the top, and a ceiling allowed up to +0.4 or +0.05 dBFS (and 1e-12). The text fixes are in `analysis.md`, `blueprint.md`, `proposal.md` (the answers to Q1 to Q3) and `measure.md`.
+- CPU figures: [measure.md](measure.md), with what they leave out.

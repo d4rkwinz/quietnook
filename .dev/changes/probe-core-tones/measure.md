@@ -64,4 +64,23 @@ Apple M2, 8 cores, macOS, Zulu JDK 17.0.21.
 
 ## Figures
 
-Pending: taken before and after in one session, alternating, several runs each, with the load average beside each run.
+Taken on 2026-12-30 in one session, alternating before (main 5841e04) and after (the tone tables), one JVM at a time, six runs each. The load average beside each run is the 1-minute figure read just before it. The machine was not quiet: the load average stayed between 47 and 58 (8 cores), with other apps using about 2.6 cores at the time, so the absolute figures carry that noise.
+
+| Run | Before: % of one core (load) | After: % of one core (load) |
+|-----|------------------------------|-----------------------------|
+| 1 | 5.33 (54.3) | 0.65 (49.4) |
+| 2 | 5.16 (49.4) | 0.64 (47.9) |
+| 3 | 5.22 (47.9) | 0.64 (50.6) |
+| 4 | 5.28 (50.4) | 0.77 (55.1) |
+| 5 | 5.25 (55.1) | 0.64 (57.9) |
+| 6 | 5.27 (58.1) | 0.67 (54.1) |
+
+- Before: median 5.26 %, spread 5.16 to 5.33 %.
+- After: median 0.65 %, spread 0.64 to 0.77 %.
+- Every run printed the same checksum (12.122), so both builds rendered the same samples in this span.
+
+What these figures leave out:
+- The program calls `Bus` directly: the mixer envelope, the chirp and the mute gate are not in the figure.
+- They come from this program only, so they are not compared with the proposed 5 % limit or with the lead's 5.39 %, which another program measured.
+- Memory: the tables add about 940 KiB per mixer; with five buses 25 of them (about 470 KiB) are read. The 16 MB L2 cache of this Mac holds them all, so these figures cannot show cache misses on a phone.
+- Nothing here says anything about a phone.
