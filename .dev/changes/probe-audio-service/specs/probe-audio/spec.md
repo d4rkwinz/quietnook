@@ -198,16 +198,28 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN it exits 3, writes no file and leaves an existing file unchanged
 
 #### Scenario: Hardening reads complete dumps only
-- WHEN either `dumpsys audio` file on Android 17 is missing, empty, lacks the `## Hardening enforcement`, `# Native state caching`, `players:` or `### Playback activity` line or holds one twice, or holds a dump timeout
+- WHEN either `dumpsys audio` file on Android 17 is missing, empty, lacks the `## Hardening enforcement`, `# Native state caching`, `players:`, `banned uids:` or `### Playback activity` line or holds one twice, or holds a dump timeout
 - THEN Hardening reports Can't check yet
 
+#### Scenario: Identical dumps cannot pass or fail
+- WHEN the two `dumpsys audio` files are identical
+- THEN Hardening reports Can't check yet always, even when they show a mute of the run
+
 #### Scenario: Each dump must be of its moment
-- WHEN the two `dumpsys audio` files are identical, the dump after the run lists no player with sample A's PID, or the dump before the install already shows that PID
+- WHEN the dump after the run lists no player with sample A's PID, or the dump before the install already shows that PID
+- THEN Hardening reports Can't check yet, never Pass, unless the dump after the run shows a mute of the run, which reports Fail
+
+#### Scenario: The dump after the run is of the end of the window
+- WHEN the time from the `new player` line of the run's listed player to the `Current time` line of the dump after the run is shorter than the time from the export's last track record before W0 to W1, less 2 s, or the dump has no `Current time` line the reader can read, or no window is found
 - THEN Hardening reports Can't check yet, never Pass, unless the dump after the run shows a mute of the run, which reports Fail
 
 #### Scenario: A mute without a hardening entry still fails
-- WHEN the run's player is listed with a mute state other than none, or the playback activity log holds a mute event of the run's player from any source, a call mute of it or a ban of the run's uid, with no AudioHardening entry
+- WHEN the run's player is listed with a mute state other than none, or the playback activity log holds a mute event of a run player from any source or a call mute of it, or the run's uid is in a `banning uid:` line or in the `banned uids:` list, with no AudioHardening entry
 - THEN Hardening reports Fail
+
+#### Scenario: Below Android 17 a mute is not judged
+- WHEN the device record says an SDK below 37
+- THEN Hardening reads "n/a", which counts as Pass and says nothing about muting, and `trial.md` says that only the Heard answers cover a mute there
 
 #### Scenario: A report of a step not taken is not a mute
 - WHEN a new AudioHardening entry of the run says "would be muted" or "would be ignored"
@@ -218,8 +230,12 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN Hardening reports Can't check yet
 
 #### Scenario: A form the reader does not know cannot pass or fail
-- WHEN a file holds a form the reader does not know: a heading missing or twice, a player line, a mute line or an entry of the run it cannot parse
-- THEN the row that needs it reports Can't check yet and says that it cannot read the form, never Pass and never Fail
+- WHEN a file holds a form the reader does not know: a heading missing or twice, a player line, a mute line, a banned uids list or an entry of the run it cannot parse
+- THEN the row that needs it reports Can't check yet and says that it cannot read the form, never Pass and never Fail; an entry of another app in a form the reader does not know is not read
+
+#### Scenario: The reader names no other app
+- WHEN the reader or `inspect` quotes a line of a `dumpsys audio` file in a reason
+- THEN every dotted name in it other than the probe's package reads `<app>`, and no line the reader prints holds a control character, so no value starts a line of its own
 
 #### Scenario: Dropped records leave the window unproven
 - WHEN sample A, sample B or the export counts a dropped record
@@ -227,7 +243,7 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The tool check judges nothing
 - WHEN `inspect` reads the files of a short run
-- THEN it prints which files it can read and the reason for each it cannot, no result row and no RUN line, takes no `--min-window`, and exits 0 when every file is readable and 2 otherwise
+- THEN it prints which files it can read and the reason for each it cannot, including each reason that would leave Hardening at Can't check yet, no result row and no RUN line, takes no `--min-window`, and exits 0 when every file is readable and 2 otherwise; an unknown entry of another app is counted and does not make it exit 2
 
 #### Scenario: A phone below Android 10 cannot pass
 - WHEN the device record says an SDK below 29, where the foreground service type cannot be read
@@ -255,14 +271,14 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The reader's cases pass without a device
 - WHEN `trial_read_test.py` runs under `python3 -I`
-- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, mixed-up dump, unknown-form, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, banned uids, mixed-up dump, dump time, unknown-form, other-app name, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
 
 #### Scenario: A broken reader fails its cases
 - WHEN a copy of the reader passes every row, skips the export's run ID check or skips the zero-sample rule
 - THEN `trial_read_test.py` run against that copy exits non-zero and does not print `TRIAL READER CASES OK`
 
 #### Scenario: The procedure is rehearsed on the probe AVD
-- WHEN sections 3.2 to 3.10 are run on the probe AVD with a 3-minute window and the emulator's power commands in place of the cable, with scratch files only under `.orpus/reports/rehearsal-<head12>`
+- WHEN sections 3.2 to 3.10 are run on the probe AVD, started with `-no-audio`, with a 250 s window and the emulator's power commands in place of the cable, with scratch files only under `.orpus/reports/rehearsal-<head12>`
 - THEN every step runs or has its stated fallback, every changed setting is restored, the reader prints every result row and the RUN line, every row but Audio clock and Heard reads Pass, the listening answers are recorded as typed test inputs and never as listening, and no spoiled copy of the evidence prints Pass for its spoiled row
 
 ### Requirement: Evidence boundary

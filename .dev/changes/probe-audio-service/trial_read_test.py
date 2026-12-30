@@ -46,7 +46,7 @@ PHONE = ("Maker", "Phone 9")
 AVD = ("Google", "sdk_gphone64_arm64")  # what qn-probe-37 wrote in its device record
 
 
-def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=None, device=PHONE, peak=-12000):
+def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=None, device=PHONE, peak=-12000, p=T_P):
     """The records of one run (dicts, header first): one state, one underrun and one render_stats
     record per second, a timestamp and a device sample every 10 s."""
     end = t_b + 5 if end is None else end
@@ -62,7 +62,7 @@ def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=No
         {"k": "route", "t": S + 1000, "type": route},
         {"k": "track", "t": S + 2000, "buffer_frames": 9600, "sample_rate": RATE},
         {"k": "service", "t": S + S // 2, "state": "foreground", "fgs_type": 2},
-        {"k": "power", "t": T_P * S, "connected": 0},
+        {"k": "power", "t": p * S, "connected": 0},
         {"k": "screen", "t": w0 * S, "on": 0, "locked": 1},
         {"k": "power", "t": w1 * S, "connected": 1},
     ]
@@ -90,29 +90,38 @@ def player(piid, uid=RUN_UID, pid=PID_A, muted="none"):
             "FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}" % (piid, uid, pid, muted))
 
 
-def started(piid, uid=RUN_UID, pid=PID_A):
-    return ("12-30 20:23:59:845 new player piid:%d uid/pid:%d/%d package:%s type:android.media.AudioTrack attr:AudioAttributes: "
+def started(piid, uid=RUN_UID, pid=PID_A, at="12-30 20:23:59:845"):
+    return (at + " new player piid:%d uid/pid:%d/%d package:%s type:android.media.AudioTrack attr:AudioAttributes: "
             "usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00  tags= bundle=null session:97" % (piid, uid, pid, PKG))
 
 
-def dump(*hardening, players=None, activity=None):
-    """A synthetic Android 17 `dumpsys audio` in the form of the real ones: the players, the playback
-    activity log, the hardening log and both headings. By default the run's player 103 plays
-    unmuted and the activity log holds its start."""
+# The dump after the run is taken after sample B (3 830 s after Play): 3 830 s after the player's
+# start at 20:23:59.845. The bound is W1 - track - 2 s = 3 809 s, so 21:27:29 is the earliest that passes.
+NOW = "Wed Dec 30 21:27:50 GMT+07:00 2026"
+
+
+def dump(*hardening, players=None, activity=None, banned="", now=NOW):
+    """A synthetic Android 17 `dumpsys audio` in the form of the real ones: Current time, the players,
+    the banned uids, the playback activity log, the hardening log and both headings. By default the
+    run's player 103 plays unmuted and the activity log holds its start."""
     players = [player(103)] if players is None else list(players)
     activity = [started(103), "12-30 20:24:00:077 player piid:103 event:muted updated source:none "] if activity is None else list(activity)
-    return "\n".join(["# Stream activity", "## PlaybackActivityMonitor", "  players:"] + players + ["", "### Playback activity"] + activity
+    head = ["AudioService Dumpsys"] + (["Current time: " + now] if now is not None else []) + ["", "# Stream activity", "## PlaybackActivityMonitor", "  players:"]
+    return "\n".join(head + players + ["", "  banned uids:", banned, "", "### Playback activity"] + activity
                      + ["", "## RecordActivityMonitor", "  mHardeningOverride=0", "## Hardening enforcement"] + list(hardening)
                      + ["", "## MediaFocusControl", "", "# Native state caching", "Supported System Usages", ""])
 
 
-BEFORE = dump(players=[], activity=[])
-# Real `dumpsys audio` files of qn-probe-37 (Android 17, API 37), 2026-12-30, reduced to every heading
-# and, in the players, playback activity and hardening sections, the probe's own lines (pid 3165,
-# uid 10231). No line of another app is kept. d0: before the install; d1: playing, locked; d2: 5 s
-# after Stop; d3: playing with appops PLAY_AUDIO ignore; d4: after am force-stop in the background.
+BEFORE = dump(players=[], activity=[], now="Wed Dec 30 20:23:00 GMT+07:00 2026")
+# Real `dumpsys audio` files of qn-probe-37 (Android 17, API 37), 2026-12-30, reduced to the Current time
+# line, every heading, the banned uids list and, in the players, playback activity and hardening
+# sections, the probe's own lines (pid 3165, uid 10231). No line of another app is kept. d0: before
+# the install; d1: playing, locked; d2: 5 s after Stop; d3: playing with appops PLAY_AUDIO ignore;
+# d4: after am force-stop in the background.
 REAL_DUMPS = {
     "d0-before-install": """
+Current time: Wed Dec 30 20:23:43 GMT+07:00 2026
+
 # IPC
 
 ## Native audioserver lifecycle events
@@ -125,6 +134,8 @@ REAL_DUMPS = {
 
   players:
 
+
+  banned uids:
 
 ### Playback activity
 
@@ -183,6 +194,8 @@ REAL_DUMPS = {
 # Native state caching
 """,
     "d1-playing-locked": """
+Current time: Wed Dec 30 20:25:23 GMT+07:00 2026
+
 # IPC
 
 ## Native audioserver lifecycle events
@@ -196,6 +209,8 @@ REAL_DUMPS = {
   players:
   AudioPlaybackConfiguration piid:103 deviceIds:[2] type:android.media.AudioTrack u/pid:10231/3165 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null sessionId:97 mutedState:none  FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
 
+
+  banned uids:
 
 ### Playback activity
 12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
@@ -260,6 +275,8 @@ REAL_DUMPS = {
 # Native state caching
 """,
     "d2-after-stop": """
+Current time: Wed Dec 30 20:25:33 GMT+07:00 2026
+
 # IPC
 
 ## Native audioserver lifecycle events
@@ -272,6 +289,8 @@ REAL_DUMPS = {
 
   players:
 
+
+  banned uids:
 
 ### Playback activity
 12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
@@ -340,6 +359,8 @@ REAL_DUMPS = {
 # Native state caching
 """,
     "d3-appops-muted": """
+Current time: Wed Dec 30 20:25:55 GMT+07:00 2026
+
 # IPC
 
 ## Native audioserver lifecycle events
@@ -353,6 +374,8 @@ REAL_DUMPS = {
   players:
   AudioPlaybackConfiguration piid:127 deviceIds:[2] type:android.media.AudioTrack u/pid:10231/3165 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null sessionId:121 mutedState:opPlayAudio  FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}
 
+
+  banned uids:
 
 ### Playback activity
 12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
@@ -428,6 +451,8 @@ REAL_DUMPS = {
 # Native state caching
 """,
     "d4-after-force-stop": """
+Current time: Wed Dec 30 20:26:25 GMT+07:00 2026
+
 # IPC
 
 ## Native audioserver lifecycle events
@@ -440,6 +465,8 @@ REAL_DUMPS = {
 
   players:
 
+
+  banned uids:
 
 ### Playback activity
 12-30 20:23:59:845 new player piid:103 uid/pid:10231/3165 package:quietnook.internal.probe.nativeshell type:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00(FLAG_DEEP_BUFFER+FLAG_MUTE_HAPTIC)  tags= bundle=null session:97
@@ -640,14 +667,14 @@ class Cases(unittest.TestCase):
         b = sample(T_B, run_id=RUN_X, pid=999, state="idle", frames=0)
         b["status"]["run_elapsed_ns"] = 5 * S
         r = self.check(export_text=text(recs), sample_b=b)
-        self.expect(r, F, Window=C, Route=C, Volume=C, Survival=F, Continuity=F, Underruns=C, Audio_clock=C)
+        self.expect(r, F, Window=C, Route=C, Volume=C, Survival=F, Continuity=F, Underruns=C, Hardening=C, Audio_clock=C)
 
     def test_restarted(self):
         recs = [x for x in GOOD if x.get("t", -1) < 3000 * S]
         b = sample(T_B, run_id=RUN_X, pid=999, state="playing", frames=RATE * 30)
         b["status"]["run_elapsed_ns"] = 30 * S
         r = self.check(export_text=text(recs), sample_b=b)
-        self.expect(r, F, Window=C, Route=C, Volume=C, Survival=F, Continuity=F, Underruns=C, Audio_clock=C)
+        self.expect(r, F, Window=C, Route=C, Volume=C, Survival=F, Continuity=F, Underruns=C, Hardening=C, Audio_clock=C)
 
     # Stalled
 
@@ -725,8 +752,13 @@ class Cases(unittest.TestCase):
 
     # Real dumps of qn-probe-37 (REAL_DUMPS, reduced to the probe's own lines): the run's process is pid 3165
 
-    def real_check(self, before, after):
-        return self.check(sample_a=sample(T_A, pid=REAL_PID), sample_b=sample(T_B, pid=REAL_PID), dumpsys_before=before, dumpsys=after)
+    def real_check(self, before, after, recs=None):
+        """The real dumps with a short AVD run shaped like the capture: Play at 1 s, sample A at 20 s,
+        unplug at 30 s, W0 at 32 s, W1 at 80 s, sample B at 82 s. d1 was taken 83.2 s after the
+        player's start, after W1 (79 s after the track). Audio clock cannot pass in 48 s."""
+        recs = run(w0=32, w1=80, t_b=82, p=30, device=AVD) if recs is None else recs
+        return self.check(export_text=text(recs), sample_a=sample(20, target="emulator", pid=REAL_PID),
+                          sample_b=sample(82, target="emulator", pid=REAL_PID), dumpsys_before=before, dumpsys=after, min_window=40)
 
     def test_real_dumps_both_headings_and_the_run_player(self):
         for name in ("d0-before-install", "d1-playing-locked", "d2-after-stop", "d3-appops-muted", "d4-after-force-stop"):
@@ -736,59 +768,59 @@ class Cases(unittest.TestCase):
         self.assertEqual(tr.Dump(real("d0-before-install")).players, [])
 
     def test_real_normal_play_passes(self):
-        self.expect(self.real_check(real("d0-before-install"), real("d1-playing-locked")), P)
+        self.expect(self.real_check(real("d0-before-install"), real("d1-playing-locked")), C, Audio_clock=C)
 
     def test_real_live_mute_without_a_hardening_line_fails(self):
         # appops PLAY_AUDIO ignore while the probe played: no AudioHardening line, but the
         # player reads mutedState:opPlayAudio and the activity log has the mute event.
         r = self.real_check(real("d0-before-install"), real("d3-appops-muted"))
-        self.expect(r, F, Hardening=F)
+        self.expect(r, F, Hardening=F, Audio_clock=C)
         self.assertEqual(tr.Dump(real("d3-appops-muted")).hardening, [])
 
     def test_real_live_mute_from_the_activity_log_alone_fails(self):
         d3 = real("d3-appops-muted").replace("mutedState:opPlayAudio", "mutedState:none")
-        self.expect(self.real_check(real("d0-before-install"), d3), F, Hardening=F)
+        self.expect(self.real_check(real("d0-before-install"), d3), F, Hardening=F, Audio_clock=C)
 
     def test_real_live_mute_from_the_player_line_alone_fails(self):
         d3 = real("d3-appops-muted").replace("event:muted updated source:opPlayAudio", "event:muted updated source:none")
-        self.expect(self.real_check(real("d0-before-install"), d3), F, Hardening=F)
+        self.expect(self.real_check(real("d0-before-install"), d3), F, Hardening=F, Audio_clock=C)
 
     def test_real_hardening_line_at_force_stop_fails(self):
         r = self.real_check(real("d0-before-install"), real("d4-after-force-stop"))
-        self.expect(r, F, Hardening=F)
+        self.expect(r, F, Hardening=F, Audio_clock=C)
 
     def test_real_hardening_line_alone_fails(self):
         # Only the hardening line of d4: the player is gone and the activity log is quiet.
         line = tr.Dump(real("d4-after-force-stop")).hardening[0]
-        self.expect(self.real_check(real("d0-before-install"), real("d1-playing-locked").replace("## Hardening enforcement\n", "## Hardening enforcement\n" + line + "\n")), F, Hardening=F)
+        self.expect(self.real_check(real("d0-before-install"), real("d1-playing-locked").replace("## Hardening enforcement\n", "## Hardening enforcement\n" + line + "\n")), F, Hardening=F, Audio_clock=C)
 
     def test_real_dump_after_stop_cannot_pass(self):
         r = self.real_check(real("d0-before-install"), real("d2-after-stop"))
-        self.expect(r, C, Hardening=C)
+        self.expect(r, C, Hardening=C, Audio_clock=C)
 
     # The two dumps mixed up (the review of 6d31972, B2): never Pass
 
     def test_mixup_dump_after_given_twice(self):
-        self.expect(self.real_check(real("d1-playing-locked"), real("d1-playing-locked")), C, Hardening=C)
+        self.expect(self.real_check(real("d1-playing-locked"), real("d1-playing-locked")), C, Hardening=C, Audio_clock=C)
 
     def test_mixup_dump_after_with_a_mute_given_twice(self):
-        self.expect(self.real_check(real("d4-after-force-stop"), real("d4-after-force-stop")), C, Hardening=C)
+        self.expect(self.real_check(real("d4-after-force-stop"), real("d4-after-force-stop")), C, Hardening=C, Audio_clock=C)
 
     def test_mixup_dumps_swapped(self):
-        self.expect(self.real_check(real("d1-playing-locked"), real("d0-before-install")), C, Hardening=C)
+        self.expect(self.real_check(real("d1-playing-locked"), real("d0-before-install")), C, Hardening=C, Audio_clock=C)
 
     def test_mixup_dumps_swapped_with_a_mute(self):
-        self.expect(self.real_check(real("d4-after-force-stop"), real("d0-before-install")), C, Hardening=C)
+        self.expect(self.real_check(real("d4-after-force-stop"), real("d0-before-install")), C, Hardening=C, Audio_clock=C)
 
     def test_mixup_dump_before_given_twice(self):
-        self.expect(self.real_check(real("d0-before-install"), real("d0-before-install")), C, Hardening=C)
+        self.expect(self.real_check(real("d0-before-install"), real("d0-before-install")), C, Hardening=C, Audio_clock=C)
 
     def test_mixup_dump_before_shows_the_run(self):
         # Two different dumps, both taken while the run played: the first is not from before the install.
         later = real("d1-playing-locked").replace("event:device updated deviceIds:[2]", "event:device updated deviceIds:[2]\n12-30 20:25:20:000 player piid:103 event:device updated deviceIds:[2]")
         self.assertNotEqual(later, real("d1-playing-locked"))
         r = self.real_check(real("d1-playing-locked"), later)
-        self.expect(r, C, Hardening=C)
+        self.expect(r, C, Hardening=C, Audio_clock=C)
         self.assertIn("may be swapped", [v for n, _, v in r.rows if n == "Hardening"][0])
 
     # Hardening line forms (the review of 6d31972, N4, and the tester's point 6)
@@ -871,6 +903,99 @@ class Cases(unittest.TestCase):
         r = self.check(dumpsys_before=None)
         self.expect(r, C, Hardening=C)
 
+    # The dump after the run is of the end of the window (the review of a39e7df, point 1)
+
+    def hardening(self, r):
+        return [v for n, _, v in r.rows if n == "Hardening"][0]
+
+    def test_real_dump_taken_early_in_a_one_hour_run_cannot_pass(self):
+        # d1 came 83 s after the player's start; this window ended 3 811 s after the track.
+        r = self.check(sample_a=sample(T_A, pid=REAL_PID), sample_b=sample(T_B, pid=REAL_PID), dumpsys_before=real("d0-before-install"), dumpsys=real("d1-playing-locked"))
+        self.expect(r, C, Hardening=C)
+        self.assertIn("taken before the window ended", self.hardening(r))
+
+    def test_dump_time_on_the_edge_passes_and_one_second_earlier_cannot(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, now="Wed Dec 30 21:27:29 GMT+07:00 2026")), P)
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, now="Wed Dec 30 21:27:28 GMT+07:00 2026")), C, Hardening=C)
+
+    def test_dump_without_current_time_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, now=None)), C, Hardening=C)
+
+    def test_dump_with_current_time_in_another_form_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, now="1767104870")), C, Hardening=C)
+
+    def test_run_player_start_without_a_readable_time_cannot_pass(self):
+        act = [started(103, at="20:23:59"), "12-30 20:24:00:077 player piid:103 event:muted updated source:none "]
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, activity=act)), C, Hardening=C)
+
+    def test_dump_in_january_of_a_player_started_in_december_passes(self):
+        act = [started(103, at="12-31 23:26:00:000")]
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, activity=act, now="Fri Jan 01 00:30:00 GMT+07:00 2027")), P)
+
+    def test_mute_in_an_early_dump_still_fails(self):
+        self.expect(self.check(dumpsys=dump(NEW_LINE, now="Wed Dec 30 20:25:00 GMT+07:00 2026")), F, Hardening=F)
+
+    # The banned uids list: a ban shows there even when Android does not log it (point 6)
+
+    def test_banned_uids_list_with_the_run_uid_fails(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, banned=" 10231")), F, Hardening=F)
+
+    def test_banned_uids_list_with_another_uid_passes(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, banned=" 10077 10078")), P)
+
+    def test_banned_uids_list_in_another_form_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, banned=" uid=10077")), C, Hardening=C)
+
+    def test_dump_without_the_banned_uids_list_cannot_pass(self):
+        self.expect(self.check(dumpsys=dump(OTHER_LINE).replace("  banned uids:\n", "")), C, Hardening=C)
+
+    # Players of the run that are no longer listed (the tester's mutants Y3 and Y4)
+
+    def test_mute_of_a_released_run_player_fails(self):
+        act = [started(99), started(103), "12-30 20:24:10:000 player piid:99 event:muted updated source:streamVolume "]
+        self.expect(self.check(dumpsys=dump(OTHER_LINE, activity=act)), F, Hardening=F)
+
+    def test_uid_line_of_a_run_whose_player_is_gone_fails(self):
+        self.expect(self.check(dumpsys=dump(UID_ONLY, players=[])), F, Hardening=F)
+
+    # No other app is named in what the reader prints (the review of a39e7df, B1)
+
+    APP = "com.example.private.healthapp"
+
+    def printed(self, r):
+        return "\n".join(r.lines())
+
+    def test_unknown_hardening_line_of_another_app_is_not_named_and_not_read(self):
+        line = "12-30 19:46:00:009 AudioHardening playback silenced for %s (10312)" % self.APP
+        r = self.check(dumpsys=dump(OTHER_LINE, line))
+        self.expect(r, P)
+        self.assertNotIn("healthapp", self.printed(r))
+        lines, code = self.inspect(dumpsys=dump(OTHER_LINE, line, players=[player(103, pid=REAL_PID)], activity=[started(103, pid=REAL_PID)]))
+        self.assertEqual(code, 0)
+        self.assertNotIn("healthapp", "\n".join(lines))
+        self.assertIn("1 of other apps in a form the reader does not know", "\n".join(lines))
+
+    def test_unknown_line_of_the_run_naming_another_app_names_only_the_probe(self):
+        line = "12-30 19:46:00:009 AudioHardening playback silenced for %s (10231) by %s" % (PKG, self.APP)
+        r = self.check(dumpsys=dump(OTHER_LINE, line))
+        self.expect(r, C, Hardening=C)
+        self.assertIn(PKG, self.printed(r))
+        self.assertNotIn("healthapp", self.printed(r))
+        act = [started(103), "12-30 20:24:01:000 player piid:103 mute requested by %s" % self.APP]
+        r = self.check(dumpsys=dump(OTHER_LINE, activity=act))
+        self.expect(r, C, Hardening=C)
+        self.assertNotIn("healthapp", self.printed(r))
+
+    def test_unknown_players_line_of_another_app_is_not_named(self):
+        bad = dump(OTHER_LINE, players=[player(103), "  Player 900 of %s started" % self.APP])
+        r = self.check(dumpsys=bad)
+        self.expect(r, C, Hardening=C)
+        self.assertNotIn("healthapp", self.printed(r))
+        self.assertIn("<app>", self.printed(r))
+        lines, code = self.inspect(dumpsys=bad)
+        self.assertEqual(code, 2)
+        self.assertNotIn("healthapp", "\n".join(lines))
+
     # Digital silence: every render_stats of the window has its peak above -60 dBFS
 
     def test_digital_silence_fails(self):
@@ -910,7 +1035,7 @@ class Cases(unittest.TestCase):
     def test_disturbed_no_power_record(self):
         recs = [x for x in GOOD if x.get("k") != "power"]
         r = self.check(export_text=text(recs))
-        self.expect(r, C, Window=C, Route=C, Volume=C, Survival=C, Underruns=C, Audio_clock=C)
+        self.expect(r, C, Window=C, Route=C, Volume=C, Survival=C, Underruns=C, Hardening=C, Audio_clock=C)
 
     def test_screen_woken_and_locked_again_starts_window_at_last_off(self):
         recs = add(GOOD, {"k": "screen", "t": 130 * S, "on": 1, "locked": 0}, {"k": "screen", "t": 131 * S, "on": 0, "locked": 1})
@@ -993,6 +1118,12 @@ class Cases(unittest.TestCase):
         b = sample(T_B)
         b["status"]["events_dropped"] = 47
         self.expect(self.check(sample_b=b), C, Window=C)
+
+    def test_dropped_records_in_sample_a(self):
+        a = sample(T_A)
+        a["status"]["events_dropped"] = 1
+        r = self.check(sample_a=a)
+        self.expect(r, C, Window=C)
 
     def test_dropped_records_in_the_export(self):
         self.expect(self.check(export_text=text(add(GOOD, {"k": "events_dropped", "t": 900 * S, "render": 0, "main": 3}))), C, Window=C)
@@ -1301,6 +1432,35 @@ class Cases(unittest.TestCase):
         self.assertIn("cannot read: record kinds the reader does not know: new_kind", joined)
         self.assertIn("cannot read: cannot read this form", joined)
         self.assertNotIn("RUN", joined)
+
+    def test_inspect_reports_what_leaves_hardening_at_cant_check_yet(self):
+        # Each of these reads Can't check yet in read; the tool check must not call them readable.
+        d1 = real("d1-playing-locked")
+        cases = {
+            "no mute state": d1.replace(" mutedState:none", ""),
+            "no new player line": "\n".join(x for x in d1.splitlines() if "new player" not in x),
+            "no player of the pid": d1.replace("u/pid:10231/3165", "u/pid:10231/3166").replace("uid/pid:10231/3165", "uid/pid:10231/3166"),
+            "no Current time": "\n".join(x for x in d1.splitlines() if not x.startswith("Current time:")),
+        }
+        for name, after in cases.items():
+            lines, code = self.inspect(dumpsys=after)
+            self.assertEqual(code, 2, name)
+            self.assertIn("dumpsys audio after:   cannot read", "\n".join(lines), name)
+        lines, code = self.inspect(dumpsys_before=d1, dumpsys=d1)
+        self.assertEqual(code, 2)
+        self.assertIn("identical", "\n".join(lines))
+        r = self.real_check(d1, d1)
+        self.assertIn("identical", self.hardening(r))
+
+    def test_no_printed_value_can_start_a_line(self):
+        recs = copy.deepcopy(GOOD)
+        recs[1]["model"] = "Phone 9\nRUN: Pass"
+        lines, code = self.inspect(export_text=text(recs))
+        self.assertFalse(any(x.startswith("RUN") for x in "\n".join(lines).splitlines()))
+        a = sample(T_A)
+        a["status"]["state"] = "playing\nRUN: Pass"
+        r = self.check(sample_a=a)
+        self.assertEqual([x for x in "\n".join(r.lines()).splitlines() if x.startswith("RUN")], ["RUN: Fail"])
 
     def test_inspect_never_opens_a_short_window_for_a_phone(self):
         # The tool check has no --min-window; read still refuses a short window for a phone.

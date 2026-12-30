@@ -17,6 +17,7 @@ it never prints a result row or a RUN line, and exits 0 (all readable) or 2.
 """
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -65,6 +66,29 @@ CALL_MUTE = re.compile(r"\bcall: muting piid:(\d+)\b")
 BAN = re.compile(r"(?<!un)banning uid:(\d+)\b")
 MUTED_STATE = re.compile(r"\bmutedState:(.*?)(?:\s+FormatInfo|$)")
 UNMUTE = re.compile(r"\bcall: unmuting piid:\d+")
+# The list of banned uids under the players (a banned player is paused and muted). Android logs
+# "banning uid:" only in debug builds, so a normal phone shows a ban only in this list.
+BANNED_HEADING = "banned uids:"
+# The dump's own time near its top (java.util.Date: "Wed Dec 30 20:25:23 GMT+07:00 2026") and the
+# time of a playback activity line ("12-30 20:23:59:845 ..."), both in the phone's local time.
+CURRENT_TIME = re.compile(r"Current time: [A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) \S+ (\d{4})")
+LOG_TIME = re.compile(r"(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}):(\d{3}) ")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+DUMP_AFTER_W1_SLACK_S = 2  # the dump after the run must come at or after W1, less 2 s (whole seconds in Current time)
+# What the reader may print of a dump line: each dotted name other than the probe's package reads
+# <app>, so no other app is named, and no control character is printed.
+APP_NAME = re.compile(r"\b[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)+")
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def clean(x):
+    """A line as the reader prints it: each control character reads ?, so no value can start a line."""
+    return CONTROL.sub("?", x)
+
+
+def shown(x, width):
+    """A dump line as the reader may print it: no app other than the probe named, no control character."""
+    return clean(APP_NAME.sub(lambda m: m.group(0) if m.group(0) == PKG else "<app>", x))[:width]
 
 
 class Reading(object):
@@ -75,9 +99,9 @@ class Reading(object):
         self.run = run
 
     def lines(self):
-        out = list(self.notes)
+        out = [clean(x) for x in self.notes]
         for name, result, value in self.rows:
-            out.append("%-13s %-16s %s" % (name + ":", result, value))
+            out.append(clean("%-13s %-16s %s" % (name + ":", result, value)))
         if self.run is not None:
             out.append("RUN: " + self.run)
         return out
@@ -141,13 +165,14 @@ class Dump(object):
     """What the reader takes from one `dumpsys audio` file, or why it cannot read it (`problem`).
 
     hardening: the lines of the hardening log; players: (piid, uid, pid) listed under players:;
-    activity: the lines of the playback activity log. A form the reader does not know is a problem,
-    never an empty section.
+    activity: the lines of the playback activity log; banned: the banned uids; now: the dump's
+    Current time, or None. A form the reader does not know is a problem, never an empty section.
     """
 
     def __init__(self, text):
         self.problem = None
-        self.hardening, self.players, self.activity = [], [], []
+        self.hardening, self.players, self.activity, self.banned = [], [], [], []
+        self.now = None
         if not text or not text.strip():
             self.problem = "missing or empty"
             return
@@ -179,9 +204,155 @@ class Dump(object):
         for x in section(at[PLAYERS_HEADING]):
             m = PLAYER_LINE.search(x)
             if m is None:
-                self.problem = "cannot read this form: a line under players: is %r" % x[:80]
+                self.problem = "cannot read this form: a line under players: is %r" % shown(x, 80)
                 return
             self.players.append((int(m.group(1)), int(m.group(2)), int(m.group(3)), x))
+        # banned uids: the uids follow on the heading line or on the next lines, up to the next heading.
+        found = [i for i, x in enumerate(lines) if x.strip().startswith(BANNED_HEADING)]
+        if len(found) != 1:
+            self.problem = "cannot read this form: the heading %r is there %d times, not once" % (BANNED_HEADING, len(found))
+            return
+        held = [lines[found[0]].strip()[len(BANNED_HEADING):]]
+        for x in lines[found[0] + 1:]:
+            if x.strip() and not re.fullmatch(r"[\d\s]+", x):
+                if not (x.endswith(":") or x.lstrip().startswith("#")):  # only a heading may end the uids
+                    self.problem = "cannot read this form: after the banned uids comes %r" % shown(x, 60)
+                    return
+                break
+            held.append(x)
+        for token in " ".join(held).split():
+            if not token.isdigit():
+                self.problem = "cannot read this form: the banned uids hold %r" % shown(token, 40)
+                return
+            self.banned.append(int(token))
+        # Current time: read here, judged by the Hardening row (a missing time cannot read Pass there).
+        times = [x.strip() for x in lines if x.strip().startswith("Current time:")]
+        m = CURRENT_TIME.fullmatch(times[0]) if len(times) == 1 else None
+        if m and m.group(1) in MONTHS:
+            try:
+                self.now = datetime.datetime(int(m.group(6)), MONTHS.index(m.group(1)) + 1, int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)))
+            except ValueError:
+                self.now = None
+
+    def log_time(self, x):
+        """The time of a playback activity line, in the year of the dump's Current time, or None."""
+        m = LOG_TIME.match(x)
+        if m is None or self.now is None:
+            return None
+        mo, d, h, mi, s, ms = (int(g) for g in m.groups())
+        try:
+            t = datetime.datetime(self.now.year, mo, d, h, mi, s, ms * 1000)
+            if t > self.now + datetime.timedelta(days=1):  # a line of December in a dump of January
+                t = t.replace(year=self.now.year - 1)
+        except ValueError:
+            return None
+        return t
+
+
+class DumpPair(object):
+    """The dump before the install and the dump after the run, read for the run's process `pid`.
+
+    problem: why the pair cannot be read at all. Otherwise acted, reported, unread and muted hold
+    the lines of the run; waits holds, in order, why Hardening cannot read Pass when nothing of the
+    run is muted; elapsed is the time in seconds from the start of the run's listed player to the
+    dump after the run (both in the dump's local time), or None.
+    """
+
+    def __init__(self, before_text, after_text, pid):
+        self.after, self.before = Dump(after_text), Dump(before_text)
+        self.problem = None
+        self.mine, self.piids, self.uids, self.old = [], set(), set(), set()
+        self.acted, self.reported, self.unread, self.muted, self.waits = [], [], [], [], []
+        self.others = 0  # new hardening lines of other apps in a form the reader does not know: counted, not read
+        self.elapsed = None
+        if self.after.problem:
+            self.problem = "dumpsys audio file after the run: %s" % self.after.problem
+        elif self.before.problem:
+            self.problem = "dumpsys audio file before the install: %s" % self.before.problem
+        elif after_text.replace("\r", "").strip() == before_text.replace("\r", "").strip():
+            self.problem = "the two dumpsys audio files are identical"
+        elif pid is None:
+            self.problem = "sample A missing: the run's process is unknown"
+        if self.problem:
+            return
+        after, before = self.after, self.before
+        # The run's players: u/pid with sample A's PID under players:, and the "new player" lines
+        # of that PID in the playback activity log (a player released before the dump).
+        mine = [p for p in after.players if p[2] == pid]
+        begun = [(m, x) for m, x in ((NEW_PLAYER.search(x), x) for x in after.activity) if m and int(m.group(3)) == pid]
+        uids = set(p[1] for p in mine) | set(int(m.group(2)) for m, _ in begun)
+        piids = set(p[0] for p in mine) | set(int(m.group(1)) for m, _ in begun)
+        self.mine, self.uids, self.piids = mine, uids, piids
+        # Hardening log: only lines the dump before the install did not hold count (each carries
+        # its own time to the millisecond). A line is the run's when it names the package or the
+        # run's uid; "would be" lines report a step Android did not take, the others it took.
+        # Lines of other apps in a form the reader does not know are counted only.
+        old = self.old = set(before.hardening)
+        for x in (x for x in after.hardening if x not in old):
+            m = HARDENING_FORM.search(x)
+            if m is None:
+                if PKG in x or any("(%d)" % u in x for u in uids):
+                    self.unread.append(x)
+                else:
+                    self.others += 1
+                continue
+            if m.group(4) != PKG and int(m.group(5)) not in uids:
+                continue
+            (self.reported if (m.group(1) or m.group(2) or m.group(3)) else self.acted).append(x)
+        # The run's player line under players: shows its mute state now ("mutedState:none" when
+        # it plays unmuted). The playback activity log shows every mute of the run's players,
+        # from any source, with or without a hardening line; "source:none" and "call: unmuting"
+        # are unmutes. The banned uids list shows a ban of the run's uid.
+        for p in mine:
+            m = MUTED_STATE.search(p[3])
+            state = m.group(1).split() if m else []
+            if not state:
+                self.unread.append(p[3])
+            elif state != ["none"]:
+                self.muted.append(p[3])
+        for x in after.activity:
+            m = MUTE_EVENT.search(x)
+            if m and int(m.group(1)) in piids:
+                src = m.group(2).split()
+                if not src:
+                    self.unread.append(x)
+                elif src != ["none"]:
+                    self.muted.append(x)
+                continue
+            c, b = CALL_MUTE.search(x), BAN.search(x)
+            if (c and int(c.group(1)) in piids) or (b and int(b.group(1)) in uids):
+                self.muted.append(x)
+            elif "mut" in x and not UNMUTE.search(x) and any(re.search(r"\bpiid:%d\b" % q, x) for q in piids):
+                self.unread.append(x)
+        for u in sorted(uids & set(after.banned)):
+            self.muted.append("banned uids: %d" % u)
+        # Each file must be of its moment: the dump after the run (3.9, before Stop) lists the
+        # run's own player; the dump before the install shows nothing of that PID.
+        if not mine:
+            self.waits.append("the dump after the run lists no player of the run's process: wrong file, or taken after Stop")
+        if any(p[2] == pid for p in before.players) or any(m and int(m.group(3)) == pid for m in (NEW_PLAYER.search(x) for x in before.activity)):
+            self.waits.append("the dump before the install already shows pid %d: the two files may be swapped" % pid)
+        if self.unread:
+            self.waits.append("cannot read %d line(s) of the run, first: %s" % (len(self.unread), shown(self.unread[0], 120)))
+        # The hardening log holds 50 lines, oldest out first: a full log that shares no line with
+        # the dump before the install may have pushed out lines of the run.
+        if len(after.hardening) >= HARDENING_LOG_EVENTS and not (set(after.hardening) & old):
+            self.waits.append("the hardening log is full (%d lines) and shares no line with the dump before the install: lines of the run may have been pushed out" % HARDENING_LOG_EVENTS)
+        # The playback activity log holds 100 events, oldest out first: while it still holds the
+        # "new player" line of each listed player, no later event of that player was pushed out.
+        lost = sorted(p[0] for p in mine if p[0] not in set(int(m.group(1)) for m, _ in begun))
+        if lost:
+            self.waits.append("the playback activity log no longer holds the start of player %s: events of the run may have been pushed out" % ",".join(str(q) for q in lost))
+        # The time from the start of the run's listed player (the latest, if several) to the dump.
+        if mine and not lost:
+            listed = set(p[0] for p in mine)
+            starts = [after.log_time(x) for m, x in begun if int(m.group(1)) in listed]
+            if after.now is None:
+                self.waits.append("the dump after the run has no Current time line the reader can read")
+            elif not starts or None in starts:
+                self.waits.append("cannot read the time of the start of the run's player")
+            else:
+                self.elapsed = (after.now - max(starts)).total_seconds()
 
 
 # ---------------------------------------------------------------- the window
@@ -451,86 +622,29 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
             return CCY, "no device record"
         if sdk < 37:
             return PASS, "n/a (SDK %d)" % sdk
-        after, before = Dump(dumpsys), Dump(dumpsys_before)
-        if after.problem:
-            return CCY, "SDK %d, dumpsys audio file after the run: %s" % (sdk, after.problem)
-        if before.problem:
-            return CCY, "SDK %d, dumpsys audio file before the install: %s" % (sdk, before.problem)
-        if dumpsys.replace("\r", "").strip() == dumpsys_before.replace("\r", "").strip():
-            return CCY, "SDK %d, the two dumpsys audio files are identical" % sdk
-        if a is None:
-            return CCY, "SDK %d, sample A missing: the run's process is unknown" % sdk
-        # The run's players: u/pid with sample A's PID under players:, and the "new player" lines
-        # of that PID in the playback activity log (a player released before the dump).
-        pid = int(sa["pid"])
-        mine = [p for p in after.players if p[2] == pid]
-        begun = [m for m in (NEW_PLAYER.search(x) for x in after.activity) if m and int(m.group(3)) == pid]
-        uids = set(p[1] for p in mine) | set(int(m.group(2)) for m in begun)
-        piids = set(p[0] for p in mine) | set(int(m.group(1)) for m in begun)
-        # Hardening log: only lines the dump before the install did not hold count (each carries
-        # its own time to the millisecond). A line is the run's when it names the package or the
-        # run's uid; "would be" lines report a step Android did not take, the others it took.
-        old = set(before.hardening)
-        new = [x for x in after.hardening if x not in old]
-        acted, reported, unread = [], [], []
-        for x in new:
-            m = HARDENING_FORM.search(x)
-            if m is None:
-                if PKG in x or any("(%d)" % u in x for u in uids):
-                    unread.append(x)
-                continue
-            if m.group(4) != PKG and int(m.group(5)) not in uids:
-                continue
-            (reported if (m.group(1) or m.group(2) or m.group(3)) else acted).append(x)
-        # The run's player line under players: shows its mute state now ("mutedState:none" when
-        # it plays unmuted). The playback activity log shows every mute of the run's players,
-        # from any source, with or without a hardening line; "source:none" and "call: unmuting"
-        # are unmutes.
-        muted = []
-        for p in mine:
-            m = MUTED_STATE.search(p[3])
-            state = m.group(1).split() if m else []
-            if not state:
-                unread.append(p[3])
-            elif state != ["none"]:
-                muted.append(p[3])
-        for x in after.activity:
-            m = MUTE_EVENT.search(x)
-            if m and int(m.group(1)) in piids:
-                src = m.group(2).split()
-                if not src:
-                    unread.append(x)
-                elif src != ["none"]:
-                    muted.append(x)
-                continue
-            c, b = CALL_MUTE.search(x), BAN.search(x)
-            if (c and int(c.group(1)) in piids) or (b and int(b.group(1)) in uids):
-                muted.append(x)
-            elif "mut" in x and not UNMUTE.search(x) and any(re.search(r"\bpiid:%d\b" % q, x) for q in piids):
-                unread.append(x)
-        value = "SDK %d, run player piid %s (u/pid %s/%d); hardening log: %d new lines of the run, %d acted, %d would be (%d lines before the install); playback activity: %d mutes of the run's players" % (
-            sdk, ",".join(str(q) for q in sorted(piids)) or "none", ",".join(str(u) for u in sorted(uids)) or "?", pid,
-            len(acted) + len(reported) + len(unread), len(acted), len(reported), len(old), len(muted))
+        pair = DumpPair(dumpsys_before, dumpsys, int(sa["pid"]) if a else None)
+        if pair.problem:
+            return CCY, "SDK %d, %s" % (sdk, pair.problem)
+        value = "SDK %d, run player piid %s (u/pid %s/%d); hardening log: %d new lines of the run, %d acted, %d would be (%d lines before the install); playback activity and banned uids: %d mutes of the run" % (
+            sdk, ",".join(str(q) for q in sorted(pair.piids)) or "none", ",".join(str(u) for u in sorted(pair.uids)) or "?", int(sa["pid"]),
+            len(pair.acted) + len(pair.reported) + len(pair.unread), len(pair.acted), len(pair.reported), len(pair.old), len(pair.muted))
         # A mute Android took is a Fail, whichever file it came from.
-        if acted or muted:
+        if pair.acted or pair.muted:
             return FAIL, value
-        # Each file must be of its moment: the dump after the run (3.9, before Stop) lists the
-        # run's own player; the dump before the install shows nothing of that PID.
-        if not mine:
-            return CCY, value + "; the dump after the run lists no player of the run's process: wrong file, or taken after Stop"
-        if any(p[2] == pid for p in before.players) or any(m and int(m.group(3)) == pid for m in (NEW_PLAYER.search(x) for x in before.activity)):
-            return CCY, value + "; the dump before the install already shows pid %d: the two files may be swapped" % pid
-        if unread:
-            return CCY, value + "; cannot read %d line(s) of the run, first: %s" % (len(unread), unread[0][:120])
-        # The hardening log holds 50 lines, oldest out first: a full log that shares no line with
-        # the dump before the install may have pushed out lines of the run.
-        if len(after.hardening) >= HARDENING_LOG_EVENTS and not (set(after.hardening) & old):
-            return CCY, value + "; the hardening log is full (%d lines) and shares no line with the dump before the install: lines of the run may have been pushed out" % HARDENING_LOG_EVENTS
-        # The playback activity log holds 100 events, oldest out first: while it still holds the
-        # "new player" line of each listed player, no later event of that player was pushed out.
-        lost = sorted(p[0] for p in mine if p[0] not in set(int(m.group(1)) for m in begun))
-        if lost:
-            return CCY, value + "; the playback activity log no longer holds the start of player %s: events of the run may have been pushed out" % ",".join(str(q) for q in lost)
+        if pair.waits:
+            return CCY, value + "; " + pair.waits[0]
+        # The dump after the run must be of the end of the window: from the start of the run's
+        # player to the dump at least as long as from the export's track record (the last before
+        # W0) to W1, less 2 s. A dump taken earlier in the same run cannot show a later mute.
+        if not win.found:
+            return CCY, value + "; no window to place the dump after the run in"
+        track = [r["t"] for r in recs if r.get("k") == "track" and r["t"] <= win.w0]
+        if not track:
+            return CCY, value + "; no track record before W0 to place the dump after the run in"
+        need = (win.w1 - track[-1]) / NS - DUMP_AFTER_W1_SLACK_S
+        value += "; dump %.1f s after the run player's start, W1 %.1f s after the track" % (pair.elapsed, need + DUMP_AFTER_W1_SLACK_S)
+        if pair.elapsed < need:
+            return CCY, value + ": the dump after the run was taken before the window ended"
         return PASS, value
 
     def system_clock_row():
@@ -600,7 +714,7 @@ def inspect(export_text, sample_a, sample_b, crash_before, crash_after, dumpsys_
     out, bad = ["TOOL CHECK ONLY: this is not the trial and judges nothing"], 0
 
     def line(name, problem, detail):
-        out.append("%-22s %s" % (name + ":", ("cannot read: " + problem) if problem else ("readable, " + detail)))
+        out.append(clean("%-22s %s" % (name + ":", ("cannot read: " + problem) if problem else ("readable, " + detail))))
         return 1 if problem else 0
 
     parsed = parse_export(export_text)
@@ -628,16 +742,21 @@ def inspect(export_text, sample_a, sample_b, crash_before, crash_after, dumpsys_
             bad += line(name, None, "target %s, state %s, pid %s" % (s.get("target"), s["status"]["state"], s["status"]["pid"]))
     for name, t in (("crash before", crash_before), ("crash after", crash_after)):
         bad += line(name, "missing" if t is None else None, "%d lines" % (line_count(t) or 0))
-    for name, t in (("dumpsys audio before", dumpsys_before), ("dumpsys audio after", dumpsys)):
-        d = Dump(t)
-        if d.problem:
-            bad += line(name, d.problem, "")
-            continue
-        mine = [p for p in d.players if pid is not None and p[2] == pid]
-        forms = [x for x in d.hardening if HARDENING_FORM.search(x) is None and "AudioHardening" in x]
-        problem = ("%d hardening line(s) in a form the reader does not know, first: %s" % (len(forms), forms[0][:100])) if forms else None
-        bad += line(name, problem, "both headings, %d players (%d of pid %s), hardening log %d lines, playback activity %d lines" % (
-            len(d.players), len(mine), pid, len(d.hardening), len(d.activity)))
+    # The dumps, read as the Hardening row reads them: whatever would leave it at Can't check yet
+    # is "cannot read" here, but no mute is judged and no time is set against the window.
+    pair = DumpPair(dumpsys_before, dumpsys, pid)
+    d = pair.before
+    bad += line("dumpsys audio before", d.problem, "both headings, %d players, hardening log %d lines, playback activity %d lines" % (
+        len(d.players), len(d.hardening), len(d.activity)))
+    d = pair.after
+    if d.problem:
+        problem = d.problem
+    elif pair.problem:
+        problem = pair.problem if not pair.before.problem else "the dump before the install cannot be read, so nothing of the run can be read here"
+    else:
+        problem = "; ".join(pair.waits) or None
+    bad += line("dumpsys audio after", problem, "both headings, Current time %s, %d players (%d of pid %s), hardening log %d lines (%d of other apps in a form the reader does not know: not read), playback activity %d lines, %d banned uids" % (
+        d.now, len(d.players), len(pair.mine), pid, len(d.hardening), pair.others, len(d.activity), len(d.banned)))
     return out, (2 if bad else 0)
 
 
