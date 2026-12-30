@@ -95,6 +95,7 @@ class RoomSwitchTest {
 
     @Test
     fun fullPoolUsesSpareBusAndLatestRoomWins() {
+        assertAllocationJvmFlags()
         val quiet = profile.copy(bedEnabled = false)
         val total = 2 * quiet.retirementFrames + 2 * second
         val buf = FloatArray(quiet.blockFrames)
@@ -112,6 +113,9 @@ class RoomSwitchTest {
         println("pool full: allocated %d bytes across the sequence (reading the counter costs %d)".format(after - before, readCost))
         assertTrue(after - before <= readCost, "allocated ${after - before} bytes, read cost $readCost")
 
+        // The fifth bus starts on the spare in the same call; it does not wait for the cut.
+        assertEquals(startedBefore + 4, startedAfterFifth, "the fifth request starts its bus at once")
+        assertEquals(5, activeAfterFifth, "the fifth request starts its bus at once: five buses play")
         assertEquals(1, cutsAfterFifth, "the fifth request cuts the oldest fade")
         assertEquals(1, mixer.cutFades, "no further cut")
         // The waiting requests were café then porch, and porch had already started: the latest
@@ -149,6 +153,28 @@ class RoomSwitchTest {
         return p
     }
 
+    // busesStarted and activeBusCount right after the fifth request, set by poolFullSequence.
+    private var startedAfterFifth = 0
+    private var activeAfterFifth = 0
+
+    @Test
+    fun cutNeverLengthensAFade() {
+        // The first fade has 1 440 frames left at the second switch and 480 at the fourth,
+        // which cuts it: the cut keeps those 480 frames instead of the 960-frame mute ramp.
+        val mixer = mixerAt(profile.copy(bedEnabled = false), levels)
+        mixer.switchRoom(RoomId.CAFE_STANDIN)
+        renderFrames(mixer, profile.retirementFrames - 1_440)
+        mixer.switchRoom(RoomId.PORCH_STANDIN)
+        renderFrames(mixer, 480)
+        mixer.switchRoom(RoomId.CAFE_STANDIN)
+        renderFrames(mixer, 480)
+        mixer.switchRoom(RoomId.PORCH_STANDIN)
+        assertEquals(1, mixer.cutFades, "the fourth switch cuts the first fade")
+        assertEquals(5, mixer.activeBusCount)
+        renderFrames(mixer, 480)
+        assertEquals(4, mixer.activeBusCount, "the first fade had 480 frames left and ends on time")
+    }
+
     /** Runs the pool-full sequence into [capture] without allocating; returns cutFades after the fifth request. */
     private fun poolFullSequence(mixer: Mixer, buf: FloatArray, capture: FloatArray, p: ProbeProfile): Int {
         var at = 0
@@ -161,6 +187,8 @@ class RoomSwitchTest {
         // Four buses are fading now; the next request cuts the oldest and starts on the spare.
         mixer.switchRoom(RoomId.PORCH_STANDIN)
         val cuts = mixer.cutFades
+        startedAfterFifth = mixer.busesStarted
+        activeAfterFifth = mixer.activeBusCount
         // While no bus is free, the latest request replaces earlier ones. The waiting requests
         // begin with café and end with porch, the room already starting.
         mixer.switchRoom(RoomId.CAFE_STANDIN)
