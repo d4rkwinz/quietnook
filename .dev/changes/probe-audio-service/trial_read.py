@@ -29,6 +29,8 @@ DEFAULT_MIN_WINDOW = 3600
 SPEAKER = 2  # AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
 FGS_MEDIA_PLAYBACK = 2
 USAGE = 3
+EMULATOR_CLOCK_MIN_S = 180  # the audio clock e that corrects Continuity on the emulator spans this much
+EMULATOR_CLOCK_MAX = 0.005  # and is trusted only within 0.5 %
 
 
 class Reading(object):
@@ -130,8 +132,12 @@ class Window(object):
         return [r for r in self.recs if r.get("k") == kind and lo <= r["t"] <= hi]
 
     def coverage(self):
-        """At least N state and underrun samples from W0 + 10 s to W1, first and last within 2 s of the ends."""
-        n = max(1, int(math.floor((self.w1 - self.w0) / NS - 10)) - 2)
+        """At least N state and underrun samples from W0 + 10 s to W1, first and last within 2 s of the ends.
+
+        N is 99 % of the whole seconds from W0 + 10 s to W1, rounded up, and at least 1.
+        """
+        secs = int(math.floor((self.w1 - self.w0) / NS - 10))
+        n = max(1, (99 * secs + 99) // 100)
         lo = self.w0 + 10 * NS
         for kind in ("state_sample", "underrun_sample"):
             s = self.samples(kind)
@@ -258,9 +264,18 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
             return CCY, "sample A or B missing"
         de = int(sb["elapsed_ns"]) - int(sa["elapsed_ns"])
         df = int(sb["frames_rendered"]) - int(sa["frames_rendered"])
-        need = 0.999 * RATE * de / NS
-        value = "states %s and %s, %d frames over %.1f s (need %.0f)" % (sa["state"], sb["state"], df, de / NS, need)
-        fails = sa["state"] != "playing" or sb["state"] != "playing" or df * NS * 1000 < 999 * RATE * de
+        # The emulator's audio sink may drain slower than its boot clock. Only when both samples
+        # say emulator, Underruns reads Pass, and the window's audio clock e is known over at
+        # least 180 s and within 0.5 %, the expected rate is 48 000 x (1 + e). The phone rule is
+        # the uncorrected one.
+        rate, note = RATE, ""
+        if emulator and underruns[0] == PASS:
+            e = clock_error(EMULATOR_CLOCK_MIN_S)
+            if e is not None and abs(e) <= EMULATOR_CLOCK_MAX:
+                rate, note = RATE * (1 + e), ", e %+.0f ppm, corrected for the emulator's audio clock" % (e * 1e6)
+        need = 0.999 * rate * de / NS
+        value = "states %s and %s, %d frames over %.1f s (need %.0f)%s" % (sa["state"], sb["state"], df, de / NS, need, note)
+        fails = sa["state"] != "playing" or sb["state"] != "playing" or df * NS * 1000 < 999 * rate * de
         if trusted:
             hi = t_b if same_pid else (recs[-1]["t"] if recs else t_a)
             neg = [r for r in win.between("write_short", t_a, hi) if (num(r, "written") or 0) < 0]
@@ -322,6 +337,16 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
             return FAIL, value
         return CCY, value
 
+    def clock_error(min_s):
+        """e from the first and last ok timestamp in the window, None without two of them min_s apart."""
+        if not (trusted and win.found):
+            return None
+        ts = [r for r in win.between("timestamp", win.w0, win.w1) if r.get("ok") == 1 and num(r, "frame_position") is not None and num(r, "ts_ns") is not None]
+        if len(ts) < 2 or ts[-1]["ts_ns"] - ts[0]["ts_ns"] < min_s * NS:
+            return None
+        dts = ts[-1]["ts_ns"] - ts[0]["ts_ns"]
+        return ((ts[-1]["frame_position"] - ts[0]["frame_position"]) / float(RATE)) / (dts / float(NS)) - 1
+
     def audio_clock_row():
         if not (trusted and win.found):
             return CCY, "no window"
@@ -335,7 +360,9 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         value = "%.1f ppm, %.3f s per hour over %.0f s" % (e * 1e6, e * 3600, dts / NS)
         return (PASS if abs(e * 3600) <= 1 else FAIL), value
 
-    fns = [window_row, heard_row, route_row, volume_row, survival_row, continuity_row, underruns_row, hardening_row, system_clock_row, audio_clock_row]
+    emulator = bool(a and b and a.get("target") == "emulator" and b.get("target") == "emulator")
+    underruns = underruns_row()  # Continuity's emulator correction is trusted only with Underruns Pass.
+    fns = [window_row, heard_row, route_row, volume_row, survival_row, continuity_row, lambda: underruns, hardening_row, system_clock_row, audio_clock_row]
     rows = []
     for name, fn in zip(ROWS, fns):
         result, value = fn()

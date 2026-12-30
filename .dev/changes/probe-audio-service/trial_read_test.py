@@ -104,6 +104,12 @@ def edit(recs, kind, lo, hi, **fields):
     return out
 
 
+def thin(recs, k):
+    """Removes the state and underrun samples of k seconds, every other second from 200 s on."""
+    gone = set(range(200, 200 + 2 * k, 2))
+    return [r for r in recs if not (r.get("k") in ("state_sample", "underrun_sample") and r["t"] // S in gone)]
+
+
 def add(recs, *extra):
     return sorted(recs + list(extra), key=lambda r: r.get("t", -1))
 
@@ -331,9 +337,79 @@ class Cases(unittest.TestCase):
         self.expect(r, C, Underruns=C)
 
     def test_three_second_gap(self):
-        # Two missing samples leave coverage intact (3 688 of 3 688) but open a 3 s gap.
+        # Two missing samples leave coverage intact but open a 3 s gap.
         r = self.check(export_text=text(drop(GOOD, {"underrun_sample"}, 2000, 2002)))
         self.expect(r, F, Underruns=F)
+
+    # Coverage: N is 99 % of the seconds from W0 + 10 s to W1, rounded up: ceil(0.99 x 3 690) = 3 654.
+    # The good run has 3 690 of each kind there; each removed second leaves a 2.0 s gap, not above 2 s.
+
+    def test_coverage_exactly_n_passes(self):
+        r = self.check(export_text=text(thin(GOOD, 3690 - 3654)))
+        self.expect(r, P)
+
+    def test_coverage_n_minus_one_fails(self):
+        r = self.check(export_text=text(thin(GOOD, 3690 - 3653)))
+        self.expect(r, F, Window=F, Route=F, Volume=F, Survival=F, Underruns=F)
+
+    # Continuity on the AVD: corrected by the audio clock e only when both samples say emulator,
+    # Underruns reads Pass, the timestamps span at least 180 s and |e| <= 0.5 %.
+
+    def avd(self, ppm, target_a="emulator", target_b="emulator", short=True, frames_cut=0, recs=None, **over):
+        w1, tb = (T_W0 + 200, T_W0 + 210) if short else (T_W1, T_B)
+        b = sample(tb, target=target_b, frames=frames_at(T_A) + round(RATE * (1 + ppm / 1e6) * (tb - T_A)) - frames_cut)
+        return self.check(
+            export_text=text(recs if recs is not None else run(w1=w1, t_b=tb, ts_ppm=ppm)),
+            sample_a=sample(T_A, target=target_a),
+            sample_b=b,
+            min_window=180 if short else 3600,
+            **over,
+        )
+
+    def continuity_value(self, r):
+        return [v for n, _, v in r.rows if n == "Continuity"][0]
+
+    def test_avd_clock_corrected_continuity_passes(self):
+        r = self.avd(-1900)
+        self.expect(r, C, Audio_clock=C)
+        self.assertIn("corrected for the emulator's audio clock", self.continuity_value(r))
+        self.assertIn("-1900 ppm", self.continuity_value(r))
+
+    def test_avd_numbers_with_device_targets_fail(self):
+        r = self.avd(-1900, target_a="device", target_b="device", short=False)
+        self.expect(r, F, Continuity=F, Audio_clock=F)
+        self.assertNotIn("corrected", self.continuity_value(r))
+
+    def test_avd_numbers_with_emulator_targets_long_window(self):
+        r = self.avd(-1900, short=False)
+        self.expect(r, F, Audio_clock=F)
+        self.assertIn("corrected", self.continuity_value(r))
+
+    def test_avd_clock_beyond_half_percent_is_not_corrected(self):
+        r = self.avd(-6000)
+        self.expect(r, F, Continuity=F, Audio_clock=C)
+        self.assertNotIn("corrected", self.continuity_value(r))
+
+    def test_avd_underrun_present_is_not_corrected(self):
+        recs = edit(run(w1=T_W0 + 200, t_b=T_W0 + 210, ts_ppm=-1900), "underrun_sample", 200, 201, count=1, delta=1)
+        r = self.avd(-1900, recs=recs)
+        self.expect(r, F, Continuity=F, Underruns=F, Audio_clock=C)
+
+    def test_avd_spoil_b_still_fails(self):
+        n = round(RATE * (1 - 0.0019) * (T_W0 + 210 - T_A))
+        r = self.avd(-1900, frames_cut=n // 100 + 1)
+        self.expect(r, F, Continuity=F, Audio_clock=C)
+
+    def test_avd_mixed_targets_are_not_corrected(self):
+        r = self.avd(-1900, target_b="device", short=False)
+        self.expect(r, F, Continuity=F, Audio_clock=F)
+        r = self.avd(-1900, target_a="device", short=False)
+        self.expect(r, F, Continuity=F, Audio_clock=F)
+
+    def test_avd_timestamps_under_180_s_apart_are_not_corrected(self):
+        recs = edit(run(w1=T_W0 + 200, t_b=T_W0 + 210, ts_ppm=-1900), "timestamp", 250, 400, ok=0)
+        r = self.avd(-1900, recs=recs)
+        self.expect(r, F, Continuity=F, Audio_clock=C)
 
     # System clock: rtt 0.1 s at each sample, so u = 0.12 s
 
