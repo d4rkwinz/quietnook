@@ -1,0 +1,27 @@
+name: Probe core
+
+# M0 probe only: the JVM signal core tests. The product stack stays undecided.
+on:
+  pull_request:
+    paths:
+      - 'probe/**'
+      - '.github/workflows/probe-core.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  probe-core:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: cd probe && ./gradlew :core:test
