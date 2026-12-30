@@ -174,7 +174,7 @@ The tester SHALL build the release APK once per evaluated head that needs the em
 The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass, and zero samples in the window is never a pass. A reader script in the change folder SHALL compute every result from files the run collected: the export, the host samples, the crash logs before and after, and the `dumpsys audio` files before the install and after the run. It SHALL take the SDK level and the media volume from the export and SHALL take no typed value that a collected file can give; the only typed inputs are the Owner's two listening answers. It SHALL end with one line `RUN: Pass`, `RUN: Fail` or `RUN: Can't check yet` and exit 0, 1 or 2 to match. A unit test script beside it SHALL prove the reader's results on in-memory cases. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
 
 #### Scenario: A silent or stalled run fails
-- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second (on the emulator only, the corrected rate of the scenario below), an underrun is counted in the window or between samples A and B, two consecutive per-second samples are more than 2 s apart while the process is unchanged, a write error or a loop end is logged between the samples, a render peak in the window is below −60 dBFS, an AudioHardening entry that the dump before the install did not hold names the package on Android 17, the crash log names the package more often after the run than before, or the Owner does not hear the probe after the run while it reports playing
+- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second (on the emulator only, the corrected rate of the scenario below), an underrun is counted in the window or between samples A and B, two consecutive per-second samples are more than 2 s apart while the process is unchanged, a write error or a loop end is logged between the samples, a render peak in the window is below −60 dBFS, the status underrun count changes between samples A and B, Android muted the run on Android 17 (a new AudioHardening entry naming the package or the run's uid that reports a step taken, the run's player listed with a mute state, or a mute event of the run's player in the playback activity log, from any source), the crash log names the package a different number of times after the run than before, or the Owner does not hear the probe after the run while it reports playing
 - THEN the reader reports Fail for that result
 
 #### Scenario: Zero samples in the window is never a pass
@@ -198,8 +198,36 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 - THEN it exits 3, writes no file and leaves an existing file unchanged
 
 #### Scenario: Hardening reads complete dumps only
-- WHEN either `dumpsys audio` file on Android 17 is missing, empty, lacks the hardening or audio routes heading, or holds a dump timeout
+- WHEN either `dumpsys audio` file on Android 17 is missing, empty, lacks the `## Hardening enforcement`, `# Native state caching`, `players:` or `### Playback activity` line or holds one twice, or holds a dump timeout
 - THEN Hardening reports Can't check yet
+
+#### Scenario: Each dump must be of its moment
+- WHEN the two `dumpsys audio` files are identical, the dump after the run lists no player with sample A's PID, or the dump before the install already shows that PID
+- THEN Hardening reports Can't check yet, never Pass, unless the dump after the run shows a mute of the run, which reports Fail
+
+#### Scenario: A mute without a hardening entry still fails
+- WHEN the run's player is listed with a mute state other than none, or the playback activity log holds a mute event of the run's player from any source, a call mute of it or a ban of the run's uid, with no AudioHardening entry
+- THEN Hardening reports Fail
+
+#### Scenario: A report of a step not taken is not a mute
+- WHEN a new AudioHardening entry of the run says "would be muted" or "would be ignored"
+- THEN it is counted in the value and Hardening does not report Fail for it
+
+#### Scenario: A log that may have lost the run's entries cannot pass
+- WHEN the hardening log of the dump after the run holds 50 entries and shares none with the dump before the install, or the playback activity log no longer holds the start of a listed run player
+- THEN Hardening reports Can't check yet
+
+#### Scenario: A form the reader does not know cannot pass or fail
+- WHEN a file holds a form the reader does not know: a heading missing or twice, a player line, a mute line or an entry of the run it cannot parse
+- THEN the row that needs it reports Can't check yet and says that it cannot read the form, never Pass and never Fail
+
+#### Scenario: Dropped records leave the window unproven
+- WHEN sample A, sample B or the export counts a dropped record
+- THEN Window reports Can't check yet
+
+#### Scenario: The tool check judges nothing
+- WHEN `inspect` reads the files of a short run
+- THEN it prints which files it can read and the reason for each it cannot, no result row and no RUN line, takes no `--min-window`, and exits 0 when every file is readable and 2 otherwise
 
 #### Scenario: A phone below Android 10 cannot pass
 - WHEN the device record says an SDK below 29, where the foreground service type cannot be read
@@ -227,7 +255,7 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The reader's cases pass without a device
 - WHEN `trial_read_test.py` runs under `python3 -I`
-- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, emulator-correction, sample B, sample command and hardening-baseline cases, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, edge, emulator-correction, sample B, sample command, hardening, mute, mixed-up dump, unknown-form, dropped-record and tool-check cases, the hardening and mute cases on real qn-probe-37 dumps reduced to the probe's own lines, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
 
 #### Scenario: A broken reader fails its cases
 - WHEN a copy of the reader passes every row, skips the export's run ID check or skips the zero-sample rule
@@ -235,7 +263,7 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The procedure is rehearsed on the probe AVD
 - WHEN sections 3.2 to 3.10 are run on the probe AVD with a 3-minute window and the emulator's power commands in place of the cable, with scratch files only under `.orpus/reports/rehearsal-<head12>`
-- THEN every step runs or has its stated fallback, every changed setting is restored, the reader prints every result row and the RUN line, the listening answers are recorded as typed test inputs and never as listening, and no spoiled copy of the evidence prints Pass for its spoiled row
+- THEN every step runs or has its stated fallback, every changed setting is restored, the reader prints every result row and the RUN line, every row but Audio clock and Heard reads Pass, the listening answers are recorded as typed test inputs and never as listening, and no spoiled copy of the evidence prints Pass for its spoiled row
 
 ### Requirement: Evidence boundary
 The system SHALL state, in the header of every engine test file, in `trial.md` and in the PR body, that JVM, CI and emulator results and the early device check are engineering evidence only: they do not count for QN-01, QN-02 or an M0 threshold, and the early check's numbers are never reported for either candidate. Without a recorder, the early check shows that audio was submitted and presented without interruption, not that it was heard throughout.

@@ -29,7 +29,7 @@ An Android library `probe/engine` (the AAR) plays the change 1 `Mixer` on a dedi
 | `probe/app/src/main/kotlin/quietnook/probe/app/ProbeActivity.kt` | Platform `Activity`, Views built in code, no layout file | 4 |
 | `probe/app/src/main/res/values/strings.xml`, `values-vi/strings.xml`, `xml/data_extraction_rules.xml` | English and Vietnamese strings; backup and device transfer excluded | 4 |
 | `probe/scripts/check_apk_manifest.py` | The manifest check CI runs: `apkanalyzer manifest print <apk>`, or `--xml <file>` for a manifest already printed, then the same rules as criterion `apk-manifest-exact`; exit 1 on any difference | 5 |
-| `probe/engine/src/test/kotlin/quietnook/probe/engine/*Test.kt` | 28 tests in 8 files (Testing) | 2 |
+| `probe/engine/src/test/kotlin/quietnook/probe/engine/*Test.kt` | 34 tests in 8 files (Testing) | 2 |
 | `.github/workflows/probe-android.yml` | CI job `probe-android` (CI workflow layout) | 5 |
 | `.dev/changes/probe-audio-service/trial_read.py` | Host sampler and result reader for the trial (trial.md, section 4): reads every judged value from the collected files, prints ten rows and a RUN line, exits 0, 1 or 2 | 6 |
 | `.dev/changes/probe-audio-service/trial_read_test.py` | Standard library `unittest` cases for the reader on in-memory fixtures; loads the reader from its own folder with `importlib.util.spec_from_file_location`, since `python3 -I` leaves the script folder off `sys.path`, so a copied test tests the copied reader; at least 25 cases; exits non-zero when any case fails and prints `TRIAL READER CASES OK <n>`, n the number of cases run, only when all pass (criterion `trial-reader-cases`) | 6 |
