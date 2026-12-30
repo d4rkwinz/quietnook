@@ -64,7 +64,7 @@ The system SHALL pass commands from the main thread to the render thread through
 
 #### Scenario: Commands apply only between blocks
 - WHEN a command is offered from inside the mixer's `render` call
-- THEN the block finishes with the old state, and the command applies before the next block
+- THEN the block finishes with the old state, the command applies before the next block, and every call to the mixer comes from the render thread
 
 #### Scenario: Invalid commands never reach the ring
 - WHEN a level outside 0 to 100, a slot outside 0 to 4 or an unknown room is requested
@@ -203,7 +203,11 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The reader's cases pass without a device
 - WHEN `trial_read_test.py` runs under `python3 -I`
-- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input and clock-edge cases each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK`
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input and clock-edge cases, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
+
+#### Scenario: A broken reader fails its cases
+- WHEN a copy of the reader passes every row, skips the export's run ID check or skips the zero-sample rule
+- THEN `trial_read_test.py` run against that copy exits non-zero and does not print `TRIAL READER CASES OK`
 
 #### Scenario: The procedure is rehearsed on the probe AVD
 - WHEN sections 3.2 to 3.10 are run on the probe AVD with a 3-minute window and the emulator's power commands in place of the cable, with scratch files only under `.orpus/reports/rehearsal-<head12>`
