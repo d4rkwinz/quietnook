@@ -10,8 +10,9 @@ A dev runs every gate below on the head it reports, and lists each command with 
 - Vendored validator: `(cd .github/pr-naming && shasum -a 256 -c SHA256SUMS)` reports every file OK.
 - Specs: `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate`, run from the repository root, exits 0.
 - Relative links: `node .github/scripts/check-links.cjs`, run from the repository root, exits 0.
+- Probe core, probe-only: `cd probe && ./gradlew :core:test`, run from the repository root on JDK 17, exits 0 with no test skipped, failed or errored. It applies to changes under `probe/` and tests the M0 probe signal core only; it does not choose the product stack.
 
-The repository has no application code yet, so it has no build, format, lint or test gate. The change that adds the app adds those commands here and in `.dev/project.md`.
+The repository has no application code yet, so it has no app build, format, lint or test gate. The only code is the M0 probe signal core under `probe/`, with the probe-only gate above; the product stack stays undecided. The change that adds the app adds its commands here and in `.dev/project.md`.
 
 A gate that cannot run (a broken environment, a busy machine) is reported as not run, with the reason. It is never reported as passed.
 
