@@ -42,7 +42,8 @@ def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=No
     end = t_b + 5 if end is None else end
     recs = [
         {"schema": "quietnook.probe.export/1", "run_id": RUN_A, "shell": "native", "engine": "m0", "source": "test"},
-        {"k": "device", "t": 0, "manufacturer": "Google", "model": "sdk_gphone64_arm64", "release": "17", "sdk": sdk, "build_id": "X", "security_patch": "2026-12-01"},
+        # As the engine writes it: the device record is the second line and has no "t".
+        {"k": "device", "manufacturer": "Google", "model": "sdk_gphone64_arm64", "release": "17", "sdk": sdk, "build_id": "X", "security_patch": "2026-12-01"},
         {"k": "run_start", "t": 1000},
         {"k": "screen", "t": 2000, "on": 1, "locked": 0},
         {"k": "power", "t": 3000, "connected": 1},

@@ -64,6 +64,10 @@ def parse_export(text):
         return None
     if not isinstance(header, dict) or not all(isinstance(r, dict) for r in recs):
         return None
+    # The device record (the second line) carries no time; it counts as time 0.
+    for r in recs:
+        if r.get("k") == "device" and "t" not in r:
+            r["t"] = 0
     recs = [r for r in recs if isinstance(r.get("t"), int)]
     recs.sort(key=lambda r: r["t"])
     return header, recs

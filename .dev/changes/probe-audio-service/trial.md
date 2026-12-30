@@ -299,10 +299,10 @@ Before the phone run, the tester runs sections 3.2 to 3.10 and section 4 on the 
 | `D="$L/run-1"` | `h=$(git rev-parse HEAD \| cut -c1-12); D=.orpus/reports/rehearsal-$h; mkdir -p "$D"` (git-ignored; emulator data holds no personal data), and `rm -rf "$D"` at the end |
 | `adb -d` | `adb -e`, after `adb -e emu avd name` prints `qn-probe-37` |
 | `sample --target device` | `sample --target emulator` |
-| 3.1 screen lock | The AVD's swipe lock screen; never set a PIN. Wake and dismiss the keyguard (section 2) before 3.5 and before the uninstall of 3.10 |
+| 3.1 screen lock | The AVD's swipe lock screen; never set a PIN. On the 37.0 google_apis image the lock screen starts disabled (`adb -e shell locksettings get-disabled` prints `true`), so the keyguard never locks and Window cannot pass: record the value, run `adb -e shell locksettings set-disabled false` before 3.2, and set the recorded value back after 3.10. Wake and dismiss the keyguard (section 2) before 3.5 and before the uninstall of 3.10 |
 | 3.1 Developer options, 3.10 revoke | Not needed: the AVD has adb on |
 | 3.5 and 3.8 listening | An agent cannot listen: see below |
-| 3.7 unplug | `adb -e emu power ac off` and `adb -e emu power status discharging` |
+| 3.7 unplug | `adb -e emu power ac off` and `adb -e emu power status discharging`. Before 3.5, `adb -e shell dumpsys battery` must show `AC powered: true`; if not, run `adb -e emu power ac on` and `adb -e emu power status charging` first. An AVD that is already off AC sends no disconnect broadcast, so the export has no `power` record P and the window cannot be found |
 | 3.7 power button | `adb -e shell input keyevent KEYCODE_POWER` |
 | 62 minutes | 4 minutes |
 | 3.8 replug | `adb -e emu power ac on` and `adb -e emu power status charging` |
@@ -311,5 +311,9 @@ Before the phone run, the tester runs sections 3.2 to 3.10 and section 4 on the 
 **Listening answers are typed test inputs.** An agent tester cannot listen. The tester runs the reader three times on the same files: with `--heard-before yes --heard-after yes` (Heard must read Pass), with `--heard-before yes --heard-after no` (Heard must read Fail), and with both left out (Heard must read Can't check yet). The evaluation says: answers typed without listening; Heard exercises the reader only; audibility is the Owner's on the phone.
 
 The emulator's route type may not be 2 and its hardening state is not the phone's; those rows may read Can't check yet in the rehearsal. Audio clock always reads Can't check yet there, because a 4-minute window cannot hold two timestamps 3 000 s apart, so the rehearsal's RUN line reads `RUN: Can't check yet` with exit 2 at best; that is expected. Window, Volume, Survival and Continuity must read Pass. Route must read Pass before spoil (c) below is judged; if it reads Can't check yet on the AVD, spoil (c) is proven by `trial-reader-cases` instead, and the evaluation says so. Every row and the RUN line must print, every changed setting must be restored, and each fallback that was used is written on the sheet.
+
+Observed on qn-probe-37, 2026-12-30, engineering evidence only:
+- `cmd media_session volume --set` left the media index unchanged on the AVD. The volume-key fallback works; the first key press only opens the volume panel.
+- The AVD's audio clock ran slow: the `timestamp` records gave −1 975 ppm with `-no-audio` and −1 771 ppm with emulator audio on, both with 0 underruns. Continuity needs 0.999 of 48 000 frames per second, so it reads Fail on this AVD whether or not emulator audio is on. The track's writes block on a sink that drains about 0.18 % slow; the render thread is not the cause. The Owner's phone, whose audio clock the Audio clock row measures, is not judged by this.
 
 The tester then makes three spoiled copies in `$D`, with the exact commands in the criterion, and runs the reader on each with the same other arguments: (a) the `state_sample` and `underrun_sample` records of 30 s of the window removed: Survival or Underruns must read Fail; (b) sample B's `frames_rendered` lowered by just over 1 % of the frames between A and B: Continuity must read Fail; (c) every `route` record and `route_type` field removed: Route must read Can't check yet. No spoiled copy may print Pass for its spoiled row or `RUN: Pass`. Spoil (b) edits the sample file format of section 4 (`status.frames_rendered`); a change to that format changes spoil (b) in the same commit. The tester records the reader's 11 lines and exit codes, and the restore check, in the evaluation, then removes `$D`.
