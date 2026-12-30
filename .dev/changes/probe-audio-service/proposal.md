@@ -1,6 +1,6 @@
 # Proposal: Play the probe core through a media service in a native activity
 
-**Status**: draft
+**Status**: approved
 
 Revised 2026-12-30 after the critique of 062fe0e and the lead's decisions on it, and again after the tester's review of the draft criteria (see "Settled decisions").
 
