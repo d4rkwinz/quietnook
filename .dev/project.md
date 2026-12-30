@@ -28,7 +28,8 @@ The stack is undecided. Nothing is installed in this repository.
 | Directory | Purpose |
 |-----------|---------|
 | `docs/` | PRD, research and decisions, assets and rights, acceptance spec, roadmap and delivery checks |
-| `.orpus/` | Orpus merge gate configuration |
+| `.orpus/` | Orpus merge gate configuration (`config.toml`) and the team files from `orpus team init`: role briefs and the lead brief in `team/`, the process contract, criteria standard and handoff in `protocol/`, and PR, brief and criteria templates in `templates/` |
+| `.github/scripts/` | Repository checks, such as the relative link check |
 | `.github/pr-naming/` | Vendored PR naming validator (dev-workflow) |
 | `.dev/` | dev-workflow specs, changes and archive |
 
@@ -55,15 +56,20 @@ Run `/dev-workflow:init` with "Deep" analysis once application code exists to po
 - This repository is public. Never commit personal paths, email addresses, credentials, session IDs, private evaluation data or personal captures.
 - Keep the historical HTML and its images out of the repository. Add other media only with a rights record in [docs/assets.md](../docs/assets.md) that clears it for public redistribution.
 - Orpus is the merge gate (`.orpus/config.toml`). Changes to `.dev/config.yaml`, `docs/spec.md`, `docs/prd.md`, `docs/context.md`, `docs/delivery.md`, `docs/assets.md` and `TECHSTACK.md` need owner review.
+- The team roles (dev, tester, reviewer, lead) and what the Orpus hook denies each of them are summarized in AGENTS.md. The gates every role runs are in [.orpus/protocol/process-contract.md](../.orpus/protocol/process-contract.md).
+- `approval_guard` in `.dev/config.yaml` is `lead-delegation`: a team-ops lead may set a proposal's Status to approved under `.team/delegation.md`, and each approval is audited. Only the owner changes this setting.
 
 ## Build Commands
 
-There are no app build, test or lint commands yet. Add them here once a stack is chosen and a project is scaffolded and verified.
+There are no app build, format, lint or test commands yet. The change that adds the app adds them here and in the process contract. These are the gates that run today:
 
 | Command | Purpose |
 |---------|---------|
 | `node .github/pr-naming/standard.cjs test` | Self-test the vendored naming validator |
+| `node .github/pr-naming/standard.cjs check --branch '<branch>' --title '<title>'` | Check the branch with the PR title and with each commit subject |
 | `(cd .github/pr-naming && shasum -a 256 -c SHA256SUMS)` | Verify the vendored validator files |
+| `node "<dev-workflow plugin dir>/scripts/dev-spec.js" validate` | Validate dev-workflow specs |
+| `node .github/scripts/check-links.cjs` | Check that every relative Markdown link resolves |
 
 ## Notes
 
