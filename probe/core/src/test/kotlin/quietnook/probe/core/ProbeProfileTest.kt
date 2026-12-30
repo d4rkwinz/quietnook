@@ -78,4 +78,14 @@ class ProbeProfileTest {
         assertFailsWith<IllegalArgumentException> { ProbeProfile(slotZeroToneShare = -0.1) }
         ProbeProfile(muteRampMs = 2_000)
     }
+
+    @Test
+    fun ceilingAboveFullScaleAndInvertedLevelRangeAreRefused() {
+        // A ceiling above full scale passes the level budget and lets the output clip.
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(peakCeilingDbfs = 0.5) }
+        ProbeProfile(peakCeilingDbfs = 0.0)
+        // The level floor must lie below the level top, or the curve does not rise.
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(levelFloorDb = 0.5) }
+        assertFailsWith<IllegalArgumentException> { ProbeProfile(levelFloorDb = 0.0) }
+    }
 }

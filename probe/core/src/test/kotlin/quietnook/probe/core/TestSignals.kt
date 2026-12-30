@@ -8,7 +8,9 @@ import quietnook.probe.core.mix.Bus
 import quietnook.probe.core.mix.Mixer
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
+import kotlin.test.assertTrue
 
 /** Renders [frames] frames from [mixer] in blocks of [block] into a new array. */
 fun renderFrames(mixer: Mixer, frames: Int, block: Int = 480): FloatArray {
@@ -39,6 +41,27 @@ internal fun renderBus(bus: Bus, frames: Int, block: Int = 480): FloatArray {
 /** Goertzel level in dBFS of each frequency in [tones] over samples [from, from + length). */
 fun toneLevels(samples: FloatArray, tones: List<Double>, from: Int, length: Int, rate: Int = 48_000): DoubleArray =
     DoubleArray(tones.size) { goertzelDb(samples, tones[it], rate, from, length) }
+
+/**
+ * The sine formula of change probe-signal-core at [frame], full scale: the reference the
+ * table-backed [quietnook.probe.core.signal.Sine] must match bit for bit.
+ */
+fun directSine(frequencyHz: Double, sampleRate: Int, frame: Long): Float {
+    val cycles = frame.toDouble() * frequencyHz / sampleRate
+    val phase = cycles - floor(cycles)
+    return StrictMath.sin(2.0 * Math.PI * phase).toFloat()
+}
+
+/**
+ * Fails unless the test JVM runs without escape analysis, so the JIT cannot remove an
+ * allocation the code makes, and with C1 only, because the switch to C2 code allocates on
+ * the calling thread by itself.
+ */
+fun assertAllocationJvmFlags() {
+    val args = java.lang.management.ManagementFactory.getRuntimeMXBean().inputArguments
+    assertTrue("-XX:-DoEscapeAnalysis" in args, "the test JVM must run without escape analysis: $args")
+    assertTrue("-XX:TieredStopAtLevel=1" in args, "the test JVM must run with C1 only: $args")
+}
 
 private val threadBean =
     java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
