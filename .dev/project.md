@@ -68,4 +68,4 @@ There are no app build, test or lint commands yet. Add them here once a stack is
 ## Notes
 
 - Engineering prose is in English. Review both UI locales (Vietnamese and English) together.
-- Owner decisions are recorded in [docs/context.md](../docs/context.md). D8 allows work to start with the team setup; M0 code needs further Owner confirmation, and release, publication, distribution and spending each need a separate Owner decision.
+- Owner decisions are recorded in [docs/context.md](../docs/context.md). D8 allows work to start on the team setup and the M0 feasibility trial; M1 and later need the M0 result and a stack decision by the Owner, and release, publication, distribution and spending each need a separate Owner decision.
