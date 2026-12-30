@@ -5,11 +5,16 @@ It loads the reader from its own folder, so a copy of both files tests the copy.
 TRIAL READER CASES OK <n> only when all n cases pass, and exits non-zero otherwise.
 """
 
+import contextlib
 import copy
 import importlib.util
+import io
 import json
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True  # leave no __pycache__ beside the reader
@@ -37,13 +42,18 @@ def frames_at(t):
     return RATE * (t - 1)
 
 
-def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=None):
-    """The records of one run (dicts, header first), one state and one underrun sample per second."""
+PHONE = ("Maker", "Phone 9")
+AVD = ("Google", "sdk_gphone64_arm64")  # what qn-probe-37 wrote in its device record
+
+
+def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=None, device=PHONE, peak=-12000):
+    """The records of one run (dicts, header first): one state, one underrun and one render_stats
+    record per second, a timestamp and a device sample every 10 s."""
     end = t_b + 5 if end is None else end
     recs = [
         {"schema": "quietnook.probe.export/1", "run_id": RUN_A, "shell": "native", "engine": "m0", "source": "test"},
         # As the engine writes it: the device record is the second line and has no "t".
-        {"k": "device", "manufacturer": "Google", "model": "sdk_gphone64_arm64", "release": "17", "sdk": sdk, "build_id": "X", "security_patch": "2026-12-01"},
+        {"k": "device", "manufacturer": device[0], "model": device[1], "release": "17", "sdk": sdk, "build_id": "X", "security_patch": "2026-12-01"},
         {"k": "run_start", "t": 1000},
         {"k": "screen", "t": 2000, "on": 1, "locked": 0},
         {"k": "power", "t": 3000, "connected": 1},
@@ -61,6 +71,7 @@ def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=No
         locked = 1 if w0 < t + 0.3 < w1 else 0
         recs.append({"k": "state_sample", "t": tn, "foreground": 1, "fgs_type": 2, "locked": locked, "music_volume": volume, "route_type": route, "playing": 1})
         recs.append({"k": "underrun_sample", "t": tn + 1000, "ok": 1, "count": 0, "delta": 0})
+        recs.append({"k": "render_stats", "t": t * S + 700_000_000, "frames": frames_at(t), "cpu_ns": 1000, "wall_ns": S, "worst_block_ns": 1000, "peak_mdb": peak, "rms_mdb": peak - 6000, "active_buses": 1, "buses_started": 1})
         if t % 10 == 0:
             fp = frames_at(t)
             ts = int((t - 1) * S / (1 + ts_ppm / 1e6)) + S
@@ -68,6 +79,16 @@ def run(w0=T_W0, w1=T_W1, t_b=T_B, sdk=37, volume=7, route=2, ts_ppm=0.0, end=No
             recs.append({"k": "device_sample", "t": tn + 3000, "battery_pct": 80, "charge_uah": 3000000, "temp_dc": 300, "plugged": 0, "pss_kb": 40000, "gc_count": 1, "gc_bytes": 100})
     recs.sort(key=lambda r: r.get("t", -1))
     return recs
+
+
+def dump(*lines):
+    """A complete `dumpsys audio` file: both headings, the given hardening lines between them."""
+    return "\n".join(["AudioService state", "## Hardening enforcement"] + list(lines) + ["", "## MediaFocusControl", "", "Audio routes:", "  mMainType=0x0", ""])
+
+
+OLD_LINE = "12-30 18:45:25:081 AudioHardening background playback muted for " + PKG + " (10231), level: partial, reason: 6, usage: USAGE_MEDIA"
+NEW_LINE = "12-30 19:45:25:081 AudioHardening background playback muted for " + PKG + " (10233), level: partial, reason: 6, usage: USAGE_MEDIA"
+OTHER_LINE = "12-30 18:48:52:991 AudioHardening volume control for api 100 would be ignored for com.android.server.media (2000), level: partial usage: 0 exemption: 2"
 
 
 def text(recs):
@@ -126,7 +147,8 @@ def inputs(**over):
         heard_after="yes",
         crash_before="",
         crash_after="",
-        dumpsys="AudioService state\nAudioHardening: none blocked\n",
+        dumpsys=dump(OTHER_LINE),
+        dumpsys_before=dump(),
         min_window=3600,
     )
     base.update(over)
@@ -224,8 +246,56 @@ class Cases(unittest.TestCase):
         self.expect(r, C, Route=C)
 
     def test_silent_hardening_line_names_package(self):
-        r = self.check(dumpsys="AudioService\nAudioHardening: blocked uid 10123 " + PKG + " usage MEDIA\n")
+        r = self.check(dumpsys=dump(OTHER_LINE, NEW_LINE))
         self.expect(r, F, Hardening=F)
+
+    # Hardening reads only complete dumps, and only lines the dump before the install did not hold
+
+    def test_hardening_line_from_before_the_install_is_not_counted(self):
+        r = self.check(dumpsys_before=dump(OLD_LINE), dumpsys=dump(OLD_LINE, OTHER_LINE))
+        self.expect(r, P)
+
+    def test_hardening_new_line_beside_an_old_one_fails(self):
+        r = self.check(dumpsys_before=dump(OLD_LINE), dumpsys=dump(OLD_LINE, NEW_LINE))
+        self.expect(r, F, Hardening=F)
+
+    def test_hardening_dump_with_an_error_text_cannot_pass(self):
+        r = self.check(dumpsys="Can't find service: audio\n")
+        self.expect(r, C, Hardening=C)
+
+    def test_hardening_dump_that_timed_out_cannot_pass(self):
+        r = self.check(dumpsys=dump(OTHER_LINE) + "*** SERVICE 'audio' DUMP TIMEOUT (10000ms) EXPIRED ***\n")
+        self.expect(r, C, Hardening=C)
+
+    def test_hardening_cut_before_audio_routes_cannot_pass(self):
+        r = self.check(dumpsys="AudioService state\n## Hardening enforcement\n")
+        self.expect(r, C, Hardening=C)
+
+    def test_hardening_without_the_dump_before_the_install_cannot_pass(self):
+        r = self.check(dumpsys_before=None)
+        self.expect(r, C, Hardening=C)
+
+    # Digital silence: every render_stats of the window has its peak above -60 dBFS
+
+    def test_digital_silence_fails(self):
+        r = self.check(export_text=text(run(peak=-200000)))
+        self.expect(r, F, Volume=F)
+
+    def test_one_silent_second_in_the_window_fails(self):
+        r = self.check(export_text=text(edit(GOOD, "render_stats", 2000, 2001, peak_mdb=-200000)))
+        self.expect(r, F, Volume=F)
+
+    def test_peak_on_the_floor_passes_and_just_below_fails(self):
+        self.expect(self.check(export_text=text(run(peak=-60000))), P)
+        self.expect(self.check(export_text=text(run(peak=-60001))), F, Volume=F)
+
+    def test_render_stats_missing_in_the_window_fails(self):
+        r = self.check(export_text=text(drop(GOOD, {"render_stats"}, 1000, 1012)))
+        self.expect(r, F, Volume=F)
+
+    def test_render_stats_ten_seconds_apart_pass(self):
+        r = self.check(export_text=text(drop(GOOD, {"render_stats"}, 1001, 1010)))
+        self.expect(r, P)
 
     def test_silent_heard_after_no(self):
         r = self.check(heard_after="no")
@@ -328,6 +398,19 @@ class Cases(unittest.TestCase):
 
     # Underruns
 
+    def test_underruns_around_the_lock_fail(self):
+        # 40 underruns 3 s after the lock fall before W0 + 10 s: only the status rows see them.
+        b = sample(T_B)
+        b["status"]["underruns"] = 40
+        r = self.check(sample_b=b)
+        self.expect(r, F, Underruns=F)
+
+    def test_status_underruns_unavailable_cannot_pass(self):
+        b = sample(T_B)
+        b["status"]["underruns"] = -1
+        r = self.check(sample_b=b)
+        self.expect(r, C, Underruns=C)
+
     def test_underrun_delta(self):
         r = self.check(export_text=text(edit(GOOD, "underrun_sample", 2000, 2001, count=1, delta=1)))
         self.expect(r, F, Underruns=F)
@@ -355,11 +438,11 @@ class Cases(unittest.TestCase):
     # Continuity on the AVD: corrected by the audio clock e only when both samples say emulator,
     # Underruns reads Pass, the timestamps span at least 180 s and |e| <= 0.5 %.
 
-    def avd(self, ppm, target_a="emulator", target_b="emulator", short=True, frames_cut=0, recs=None, **over):
+    def avd(self, ppm, target_a="emulator", target_b="emulator", short=True, frames_cut=0, recs=None, device=AVD, **over):
         w1, tb = (T_W0 + 200, T_W0 + 210) if short else (T_W1, T_B)
         b = sample(tb, target=target_b, frames=frames_at(T_A) + round(RATE * (1 + ppm / 1e6) * (tb - T_A)) - frames_cut)
         return self.check(
-            export_text=text(recs if recs is not None else run(w1=w1, t_b=tb, ts_ppm=ppm)),
+            export_text=text(recs if recs is not None else run(w1=w1, t_b=tb, ts_ppm=ppm, device=device)),
             sample_a=sample(T_A, target=target_a),
             sample_b=b,
             min_window=180 if short else 3600,
@@ -391,7 +474,7 @@ class Cases(unittest.TestCase):
         self.assertNotIn("corrected", self.continuity_value(r))
 
     def test_avd_underrun_present_is_not_corrected(self):
-        recs = edit(run(w1=T_W0 + 200, t_b=T_W0 + 210, ts_ppm=-1900), "underrun_sample", 200, 201, count=1, delta=1)
+        recs = edit(run(w1=T_W0 + 200, t_b=T_W0 + 210, ts_ppm=-1900, device=AVD), "underrun_sample", 200, 201, count=1, delta=1)
         r = self.avd(-1900, recs=recs)
         self.expect(r, F, Continuity=F, Underruns=F, Audio_clock=C)
 
@@ -407,9 +490,72 @@ class Cases(unittest.TestCase):
         self.expect(r, F, Continuity=F, Audio_clock=F)
 
     def test_avd_timestamps_under_180_s_apart_are_not_corrected(self):
-        recs = edit(run(w1=T_W0 + 200, t_b=T_W0 + 210, ts_ppm=-1900), "timestamp", 250, 400, ok=0)
+        recs = edit(run(w1=T_W0 + 200, t_b=T_W0 + 210, ts_ppm=-1900, device=AVD), "timestamp", 250, 400, ok=0)
         r = self.avd(-1900, recs=recs)
         self.expect(r, F, Continuity=F, Audio_clock=C)
+
+    # The emulator rules need the run's own device record to name an emulator image. A phone
+    # reached with adb -e, a typed --target emulator or a missing record gets neither the clock
+    # correction nor a short window.
+
+    def test_phone_record_with_both_samples_typed_emulator(self):
+        r = self.avd(-1900, device=PHONE)
+        self.assertEqual((r.code, r.rows, r.run), (3, [], None))
+        r = self.avd(-1900, device=PHONE, short=False)
+        self.expect(r, F, Continuity=F, Audio_clock=F)
+        self.assertNotIn("corrected", self.continuity_value(r))
+
+    def test_missing_device_record_fails_closed(self):
+        for short in (True, False):
+            recs = [x for x in run(w1=T_W0 + 200 if short else T_W1, t_b=T_W0 + 210 if short else T_B, ts_ppm=-1900, device=AVD) if x.get("k") != "device"]
+            r = self.avd(-1900, recs=recs, short=short)
+            if short:
+                self.assertEqual((r.code, r.rows, r.run), (3, [], None))
+            else:
+                self.expect(r, F, Survival=C, Continuity=F, Hardening=C, Audio_clock=F)
+                self.assertNotIn("corrected", self.continuity_value(r))
+
+    def test_emulator_record_with_one_device_sample(self):
+        for target_a, target_b in (("emulator", "device"), ("device", "emulator")):
+            r = self.avd(-1900, target_a=target_a, target_b=target_b)
+            self.assertEqual((r.code, r.rows, r.run), (3, [], None))
+            r = self.avd(-1900, target_a=target_a, target_b=target_b, short=False)
+            self.expect(r, F, Continuity=F, Audio_clock=F)
+
+    def test_unclear_emulator_records_fail_closed(self):
+        for device in (("google", "sdk_gphone64_arm64"), ("Google", "sdk_gphone64_arm64 "), ("Google", "Pixel 9"), ("Google", None)):
+            r = self.avd(-1900, device=device)
+            self.assertEqual(r.code, 3, device)
+
+    # Sample B must close the window
+
+    def test_sample_b_is_sample_a(self):
+        r = self.check(sample_b=sample(T_A))
+        self.expect(r, C, Volume=C, Continuity=C, System_clock=C)
+        self.assertIn("sample B is not later than sample A", self.continuity_value(r))
+
+    def test_sample_b_before_the_unplug(self):
+        r = self.check(sample_b=sample(T_A + 3))
+        self.expect(r, C, Volume=C, Continuity=C, System_clock=C)
+        self.assertIn("before the window ended", self.continuity_value(r))
+
+    def test_sample_b_inside_the_window(self):
+        r = self.check(sample_b=sample(2000))
+        self.expect(r, C, Volume=C, Continuity=C, System_clock=C)
+
+    def test_sample_b_at_w1_passes(self):
+        self.expect(self.check(sample_b=sample(T_W1)), P)
+
+    def test_early_sample_b_with_too_few_frames_still_fails(self):
+        r = self.check(sample_b=sample(2000, frames=frames_at(T_A)))
+        self.expect(r, F, Volume=C, Continuity=F, System_clock=C)
+
+    # Android below 10: fgs_type is -1, so Survival cannot pass and the reader says why
+
+    def test_sdk_28_survival_cannot_pass(self):
+        r = self.check(export_text=text(edit(run(sdk=28), "state_sample", 0, 10**6, fgs_type=-1)), dumpsys=None, dumpsys_before=None)
+        self.expect(r, C, Survival=C)
+        self.assertIn("the trial needs Android 10 (SDK 29) or later; the device record says SDK 28", r.lines())
 
     # System clock: rtt 0.1 s at each sample, so u = 0.12 s
 
@@ -450,12 +596,59 @@ class Cases(unittest.TestCase):
     def test_min_window_180_on_emulator(self):
         w1, tb = T_W0 + 200, T_W0 + 210
         r = self.check(
-            export_text=text(run(w1=w1, t_b=tb)),
+            export_text=text(run(w1=w1, t_b=tb, device=AVD)),
             sample_a=sample(T_A, target="emulator"),
             sample_b=sample(tb, target="emulator"),
             min_window=180,
         )
         self.expect(r, C, Audio_clock=C)
+
+    # The sample command
+
+    def sample_main(self, out, fail=False):
+        calls = []
+
+        def fake(flag, *args):
+            calls.append((flag,) + args)
+            if fail and "content" in args:
+                raise subprocess.CalledProcessError(1, "adb")
+            if args[:2] == ("shell", "cat"):
+                return "5100.25 9000.00\n"
+            return "Row: 0 state=playing, run_id=" + RUN_A + ", pid=4242, elapsed_ns=12, run_elapsed_ns=7, frames_rendered=480, underruns=0, short_writes=0, fgs_type=2, events_dropped=0, commands_refused=0\n"
+
+        real = tr.adb
+        tr.adb = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = tr.main(["sample", "--target", "device", "--out", out])
+        finally:
+            tr.adb = real
+        return code, calls
+
+    def test_sample_writes_its_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "sample-A.json")
+            code, calls = self.sample_main(out)
+            self.assertEqual(code, 0)
+            data = json.load(open(out))
+            self.assertEqual((data["target"], data["uptime_s"], data["status"]["frames_rendered"]), ("device", 5100.25, 480))
+            self.assertTrue(all(c[0] == "-d" for c in calls))
+
+    def test_failed_sample_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "sample-B.json")
+            code, _ = self.sample_main(out, fail=True)
+            self.assertEqual(code, 3)
+            self.assertFalse(os.path.lexists(out))
+
+    def test_sample_refuses_an_existing_out_before_any_adb_call(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "sample-A.json")
+            with open(out, "w") as f:
+                f.write("sample A\n")
+            code, calls = self.sample_main(out)
+            self.assertEqual((code, calls), (3, []))
+            self.assertEqual(open(out).read(), "sample A\n")
 
     # Sample command parsing
 

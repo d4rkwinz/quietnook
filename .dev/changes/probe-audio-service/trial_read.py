@@ -3,17 +3,20 @@
     python3 -I trial_read.py sample --target device|emulator --out <file>
     python3 -I trial_read.py read --export <file> --sample-a <file> --sample-b <file>
         [--min-window <s>] [--heard-before yes|no] [--heard-after yes|no]
-        --crash-before <file> --crash-after <file> [--dumpsys-audio <file>]
+        --crash-before <file> --crash-after <file>
+        [--dumpsys-audio-before <file> --dumpsys-audio <file>]
 
 `read` prints the 10 result rows of trial.md section 4 and a RUN line, and exits 0 (Pass),
 1 (Fail) or 2 (Can't check yet). It exits 3 with no RUN line on a usage error, including a
---min-window below 3 600 s when the samples are not both from the emulator. `sample` writes
-only its --out file.
+--min-window below 3 600 s when the run is not proven to be on the emulator. `sample` writes
+only its --out file, refuses an --out that already exists, and leaves no file when it fails.
 """
 
 import argparse
 import json
 import math
+import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +34,14 @@ FGS_MEDIA_PLAYBACK = 2
 USAGE = 3
 EMULATOR_CLOCK_MIN_S = 180  # the audio clock e that corrects Continuity on the emulator spans this much
 EMULATOR_CLOCK_MAX = 0.005  # and is trusted only within 0.5 %
+# The device record of an Android emulator image (qn-probe-37 reports Google, sdk_gphone64_arm64).
+EMULATOR_MANUFACTURER = "Google"
+EMULATOR_MODEL = re.compile(r"sdk_gphone(64)?_(arm64|x86_64|x86)")
+MIN_FGS_SDK = 29  # getForegroundServiceType, and so fgs_type, needs Android 10
+PEAK_FLOOR_MDB = -60000  # render_stats peak below -60 dBFS is digital silence (trial.md section 4)
+RENDER_STATS_GAP_S = 10  # render_stats every second of rendered audio; a gap above 10 s is missing
+# A complete `dumpsys audio` prints the hardening section and, after it, the audio routes.
+DUMPSYS_HEADINGS = ("## Hardening enforcement", "Audio routes:")
 
 
 class Reading(object):
@@ -95,6 +106,26 @@ def num(r, key):
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
+def names_emulator(dev):
+    """True only for a device record that names an Android emulator image; fails closed."""
+    if not isinstance(dev, dict):
+        return False
+    model = dev.get("model")
+    return dev.get("manufacturer") == EMULATOR_MANUFACTURER and isinstance(model, str) and EMULATOR_MODEL.fullmatch(model) is not None
+
+
+def complete_dumpsys(text):
+    """A `dumpsys audio` file that holds both headings of a complete dump and no timeout."""
+    if not text or not text.strip():
+        return False
+    lines = [x.strip() for x in text.splitlines()]
+    return all(h in lines for h in DUMPSYS_HEADINGS) and not any("DUMP TIMEOUT" in x for x in lines)
+
+
+def hardening_lines(text):
+    return [x.strip() for x in text.splitlines() if "AudioHardening" in x and PKG in x]
+
+
 # ---------------------------------------------------------------- the window
 
 
@@ -149,12 +180,9 @@ class Window(object):
 # ---------------------------------------------------------------- the rows
 
 
-def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_before, crash_after, dumpsys, min_window=DEFAULT_MIN_WINDOW):
+def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_before, crash_after, dumpsys, min_window=DEFAULT_MIN_WINDOW, dumpsys_before=None):
     a = sample_a if sample_a is not None and valid_sample(sample_a) else None
     b = sample_b if sample_b is not None and valid_sample(sample_b) else None
-    if min_window < DEFAULT_MIN_WINDOW and not (a and b and a.get("target") == "emulator" and b.get("target") == "emulator"):
-        return Reading([], ["--min-window below %d s needs two emulator samples" % DEFAULT_MIN_WINDOW], USAGE, None)
-
     sa = a["status"] if a else None
     sb = b["status"] if b else None
     same_pid = bool(a and b and str(sb["run_id"]) == str(sa["run_id"]) and int(sb["pid"]) == int(sa["pid"]))
@@ -171,9 +199,29 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         notes.append("export is of another run")
     trusted = parsed is not None and a is not None and str(parsed[0].get("run_id")) == str(sa["run_id"])
     recs = parsed[1] if trusted else []
+    dev = next((r for r in recs if r.get("k") == "device"), None)
+    sdk = num(dev, "sdk") if dev else None
+
+    # The emulator rules (a short window, the Continuity clock correction) need all three: both
+    # samples typed emulator, and the run's own device record naming an emulator image. A phone
+    # reached with adb -e, or a typed --target, is not enough; a missing record fails closed.
+    emulator = bool(a and b and a.get("target") == "emulator" and b.get("target") == "emulator" and trusted and names_emulator(dev))
+    if min_window < DEFAULT_MIN_WINDOW and not emulator:
+        return Reading([], ["--min-window below %d s needs two emulator samples and an export whose device record names an emulator" % DEFAULT_MIN_WINDOW], USAGE, None)
+    if sdk is not None and sdk < MIN_FGS_SDK:
+        notes.append("the trial needs Android 10 (SDK %d) or later; the device record says SDK %d" % (MIN_FGS_SDK, sdk))
+
     win = Window(recs, t_a) if trusted else None
     cov = win.coverage() if win is not None and win.found else False
     no_cov = FAIL if same_pid else CCY
+
+    # Sample B must close the window: taken after sample A, and, in the same run, at or after W1.
+    # Otherwise Continuity, Volume and System clock cannot read Pass.
+    b_problem = None
+    if a and b and int(sb["elapsed_ns"]) - int(sa["elapsed_ns"]) <= 0:
+        b_problem = "sample B is not later than sample A"
+    elif same_pid and win is not None and win.found and t_b < win.w1:
+        b_problem = "sample B was taken before the window ended"
 
     def window_row():
         if not trusted:
@@ -221,14 +269,26 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
             return CCY, "no window"
         if not cov:
             return no_cov, "samples do not cover the window"
+        # The engine must render sound: every render_stats of the window has its peak above the
+        # floor, and no two of them (or a window edge) are more than 10 s apart.
+        stats = win.samples("render_stats")
+        peaks = [num(r, "peak_mdb") for r in stats]
+        lowest = min((x for x in peaks if x is not None), default=None)
+        ts = [win.w0 + 10 * NS] + [r["t"] for r in stats] + [win.w1]
+        gap = max(y - x for x, y in zip(ts, ts[1:]))
+        peak = "peak lowest %s dBFS (floor %.0f)" % ("%.1f" % (lowest / 1000.0) if lowest is not None else "none", PEAK_FLOOR_MDB / 1000.0)
+        if any(x is None or x < PEAK_FLOOR_MDB for x in peaks) and stats:
+            return FAIL, "%d render_stats, %s: the engine rendered silence" % (len(stats), peak)
+        if gap > RENDER_STATS_GAP_S * NS:
+            return no_cov, "%d render_stats, largest gap %.1f s: render_stats missing" % (len(stats), gap / NS)
         before = [r for r in recs if r.get("k") == "state_sample" and r["t"] < win.w0]
         v = num(before[-1], "music_volume") if before else None
         if v is None or v <= 0:
-            return CCY, "volume before W0 %s" % v
+            return CCY, "volume before W0 %s, %s" % (v, peak)
         changed = sum(1 for r in win.samples("state_sample") if r.get("music_volume") != v)
         after = next((r for r in recs if r.get("k") == "state_sample" and t_b is not None and r["t"] >= t_b), None)
         at_b = after.get("music_volume") if after else None
-        value = "v=%d, other values in window %d, at sample B %s" % (v, changed, at_b)
+        value = "v=%d, other values in window %d, at sample B %s, %s" % (v, changed, at_b, peak)
         if changed or at_b != v:
             return CCY, value
         return PASS, value
@@ -245,7 +305,9 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         if trusted and win.found:
             if not cov and same_pid:
                 fails.append("samples do not cover the window")
-            bad = sum(1 for r in win.samples("state_sample") if r.get("foreground") != 1 or r.get("fgs_type") != FGS_MEDIA_PLAYBACK or r.get("playing") != 1)
+            # Below Android 10 fgs_type is -1, so only foreground and playing are judged there.
+            old = sdk is not None and sdk < MIN_FGS_SDK
+            bad = sum(1 for r in win.samples("state_sample") if r.get("foreground") != 1 or (not old and r.get("fgs_type") != FGS_MEDIA_PLAYBACK) or r.get("playing") != 1)
             if bad:
                 fails.append("%d samples not foreground, media playback and playing" % bad)
             svc = [r.get("state") for r in win.between("service", win.w0, win.w1) if r.get("state") != "foreground"]
@@ -257,6 +319,8 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
             return CCY, "a crash file is missing"
         if not (trusted and win.found):
             return CCY, "same run and pid, no window to read"
+        if sdk is None or sdk < MIN_FGS_SDK:
+            return CCY, "same run and pid, but the trial needs Android 10 (SDK %d) or later; the device record says SDK %s" % (MIN_FGS_SDK, sdk)
         return PASS, "same run and pid, crash lines %d before and after" % before_n
 
     def continuity_row():
@@ -299,29 +363,38 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         for kind in ("underrun_sample", "state_sample"):
             ts = [r["t"] for r in win.samples(kind)]
             gap = max([gap] + [y - x for x, y in zip(ts, ts[1:])])
-        value = "%d samples, %d with delta above 0, %d failed reads, largest gap %.1f s" % (len(u), delta, failed, gap / NS)
-        if delta or (gap > 2 * NS and same_pid):
+        # The status rows count every underrun of the track from sample A to sample B, the lock
+        # and the replug included, which the window samples (from W0 + 10 s) do not cover.
+        ua = num(sa, "underruns") if same_pid else None
+        ub = num(sb, "underruns") if same_pid else None
+        between = ub - ua if ua is not None and ub is not None and ua >= 0 and ub >= 0 else None
+        value = "%d samples, %d with delta above 0, %d failed reads, largest gap %.1f s, %s between A and B" % (
+            len(u), delta, failed, gap / NS, "n/a" if between is None else between)
+        if delta or (gap > 2 * NS and same_pid) or (between is not None and between > 0):
             return FAIL, value
         if not cov:
             return no_cov, value + ", samples do not cover the window"
-        if failed or gap > 2 * NS:
+        if failed or gap > 2 * NS or between is None:
             return CCY, value
         return PASS, value
 
     def hardening_row():
         if not trusted:
             return CCY, "export not usable"
-        dev = next((r for r in recs if r.get("k") == "device"), None)
-        sdk = num(dev, "sdk") if dev else None
         if sdk is None:
             return CCY, "no device record"
         if sdk < 37:
             return PASS, "n/a (SDK %d)" % sdk
-        if not dumpsys or not dumpsys.strip():
-            return CCY, "SDK %d, dumpsys audio file missing or empty" % sdk
-        hits = sum(1 for x in dumpsys.splitlines() if "AudioHardening" in x and PKG in x)
-        value = "SDK %d, %d dumpsys lines, %d AudioHardening lines name the package" % (sdk, line_count(dumpsys), hits)
-        return (FAIL if hits else PASS), value
+        if not complete_dumpsys(dumpsys):
+            return CCY, "SDK %d, dumpsys audio file after the run missing, empty or incomplete" % sdk
+        if not complete_dumpsys(dumpsys_before):
+            return CCY, "SDK %d, dumpsys audio file before the install missing, empty or incomplete" % sdk
+        # Only lines that the dump before the install did not hold count: the hardening log keeps
+        # lines of earlier installs, and each line carries its own time to the millisecond.
+        old = set(hardening_lines(dumpsys_before))
+        new = [x for x in hardening_lines(dumpsys) if x not in old]
+        value = "SDK %d, %d dumpsys lines, %d new AudioHardening lines name the package (%d before the install)" % (sdk, line_count(dumpsys), len(new), len(old))
+        return (FAIL if new else PASS), value
 
     def system_clock_row():
         if a is None or b is None:
@@ -360,12 +433,13 @@ def evaluate(export_text, sample_a, sample_b, heard_before, heard_after, crash_b
         value = "%.1f ppm, %.3f s per hour over %.0f s" % (e * 1e6, e * 3600, dts / NS)
         return (PASS if abs(e * 3600) <= 1 else FAIL), value
 
-    emulator = bool(a and b and a.get("target") == "emulator" and b.get("target") == "emulator")
     underruns = underruns_row()  # Continuity's emulator correction is trusted only with Underruns Pass.
     fns = [window_row, heard_row, route_row, volume_row, survival_row, continuity_row, lambda: underruns, hardening_row, system_clock_row, audio_clock_row]
     rows = []
     for name, fn in zip(ROWS, fns):
         result, value = fn()
+        if b_problem and result == PASS and name in ("Continuity", "Volume", "System clock"):
+            result, value = CCY, value + ", " + b_problem
         rows.append((name, result, value))
     results = [r for _, r, _ in rows]
     if FAIL in results:
@@ -400,15 +474,18 @@ def adb(flag, *args):
 
 
 def take_sample(target, out):
+    # An existing --out is refused before any adb call, so a typo cannot overwrite sample A and a
+    # failed retry cannot leave an older file to be read. The file is written only at the end.
+    if os.path.lexists(out):
+        raise FileExistsError("%s already exists; give a new --out" % out)
     flag = "-d" if target == "device" else "-e"
     before = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
     uptime = adb(flag, "shell", "cat", "/proc/uptime")
     after = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
     status = parse_status(adb(flag, "shell", "content", "query", "--uri", STATUS_URI))
     data = {"target": target, "mac_before_ns": before, "uptime_s": float(uptime.split()[0]), "mac_after_ns": after, "status": status}
-    with open(out, "w") as f:
-        json.dump(data, f)
-        f.write("\n")
+    with open(out, "x") as f:
+        f.write(json.dumps(data) + "\n")
     for key in ("state", "run_id", "pid", "frames_rendered", "fgs_type"):
         print("%s=%s" % (key, status.get(key)))
 
@@ -459,6 +536,7 @@ def main(argv):
     r.add_argument("--heard-after", choices=["yes", "no"])
     r.add_argument("--crash-before", required=True)
     r.add_argument("--crash-after", required=True)
+    r.add_argument("--dumpsys-audio-before")
     r.add_argument("--dumpsys-audio")
     # Subparsers inherit the parent's class only from Python 3.11; make every error exit 3.
     for p in (s, r):
@@ -483,6 +561,7 @@ def main(argv):
         crash_after=read_text(args.crash_after),
         dumpsys=read_text(args.dumpsys_audio),
         min_window=args.min_window,
+        dumpsys_before=read_text(args.dumpsys_audio_before),
     )
     out = sys.stderr if reading.code == USAGE else sys.stdout
     for line in reading.lines():
