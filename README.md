@@ -4,7 +4,7 @@ Mobile handoff QN-H2.3 · 2026-12-29 · English documentation, Vietnamese and En
 
 **Owner decision.** The next implementation session will [research and evaluate picture and sound together](docs/delivery.md). Keep Rainy Porch (Hiên mưa), Morning Café (Cà phê sáng) and Midnight Library (Thư viện đêm), their controls and the timing loop. Media choices and the technology stack remain open.
 
-**Documentation only.** This edition includes eleven Markdown documents and their own checksum manifest. It excludes the approved HTML, images and embedded metadata. Reference descriptions and image hashes describe the separate original. Visual and sound comparison requires independently authorized access. This edition grants no transfer or usage rights.
+**No app code yet.** This repository starts from the H2.3 documents at commit eae4a96 and adds the team setup. It excludes the approved HTML, images and embedded metadata. Reference descriptions and image hashes describe the separate original. Visual and sound comparison requires independently authorized access. This edition grants no transfer or usage rights.
 
 **Use QuietNook in both locales.** The historical wordmark is superseded. No mobile build or device results are included.
 
@@ -21,4 +21,4 @@ Mobile handoff QN-H2.3 · 2026-12-29 · English documentation, Vietnamese and En
 | First device experiment, roadmap and acceptance | [Delivery](docs/delivery.md) |
 | Contributor rules | [Instructions](AGENTS.md) |
 
-From this folder verify [the manifest](SHA256SUMS) with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`. It covers every payload except itself. External citations are optional reading.
+External citations are optional reading.

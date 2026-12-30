@@ -1,6 +1,6 @@
 # QuietNook builder pickup
 
-QN-H2.3, 2026-12-29. Planning only. [Criteria](spec.md) are revision 3. Every milestone depends on the previous exit. Repeat earlier checks on integrated candidates. Proposed gates require independent review.
+QN-H2.3, 2026-12-29. Implementation scope follows D8 in [context](context.md). [Criteria](spec.md) are revision 3. Every milestone depends on the previous exit. Repeat earlier checks on integrated candidates. Proposed gates require independent review.
 
 | Gate | Outcome and dependencies | Required exit | Deferred |
 |---|---|---|---|
