@@ -1,0 +1,167 @@
+// RenderSessionTest: Play and Stop on the main thread keep at most one live render loop, release
+// each sink once on the thread that created it, and refuse Play until the last loop has ended.
+// Engineering evidence only: JVM results on a desktop machine with fake sinks. They do not count
+// for QN-01, QN-02 or any M0 threshold; those need a physical phone.
+package quietnook.probe.engine
+
+import quietnook.probe.core.RoomId
+import quietnook.probe.engine.render.AudioSink
+import quietnook.probe.engine.render.LoopEnd
+import quietnook.probe.engine.render.MixTarget
+import quietnook.probe.engine.render.NanoClock
+import quietnook.probe.engine.render.PlayResult
+import quietnook.probe.engine.render.RenderSession
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class RenderSessionTest {
+    /** Counts live loops: a loop is live from its target's construction until its sink's release. */
+    private val live = AtomicInteger()
+    private val maxLive = AtomicInteger()
+    private val wrongThreadCalls = AtomicInteger()
+    private val sinks = CopyOnWriteArrayList<BlockingSink>()
+
+    /** The main thread of the test: posted work runs only when the test runs it. */
+    private val posted = LinkedBlockingQueue<Runnable>()
+    private val ended = CopyOnWriteArrayList<LoopEnd>()
+
+    private inner class ThreadTarget : MixTarget {
+        private val owner = Thread.currentThread()
+        private var frames = 0L
+
+        init {
+            maxLive.accumulateAndGet(live.incrementAndGet(), ::maxOf)
+        }
+
+        private fun check() {
+            if (Thread.currentThread() !== owner) wrongThreadCalls.incrementAndGet()
+        }
+
+        override fun setLevel(slot: Int, level: Int) = check()
+        override fun switchRoom(room: RoomId) = check()
+        override fun setMuted(muted: Boolean) = check()
+        override fun render(out: FloatArray, frames: Int) { check(); this.frames += frames }
+        override val framesRendered: Long get() { check(); return frames }
+        override val activeBusCount: Int get() { check(); return 1 }
+        override val busesStarted: Int get() { check(); return 1 }
+    }
+
+    /** A sink whose write blocks until pause, and whose release waits for [releaseGate]. */
+    inner class BlockingSink(private val releaseGate: CountDownLatch) : AudioSink {
+        val creator: Thread = Thread.currentThread()
+        val writing = CountDownLatch(1)
+        private val paused = CountDownLatch(1)
+        val releases = AtomicInteger()
+        @Volatile var releasedBy: Thread? = null
+
+        override fun write(buf: FloatArray, off: Int, frames: Int): Int {
+            writing.countDown()
+            paused.await()
+            return 0
+        }
+        override fun pause() = paused.countDown()
+        override fun release() {
+            releaseGate.await(10, TimeUnit.SECONDS)
+            releasedBy = Thread.currentThread()
+            releases.incrementAndGet()
+            live.decrementAndGet()
+        }
+    }
+
+    private fun session(releaseGate: () -> CountDownLatch) = RenderSession(
+        newTarget = { ThreadTarget() },
+        newSink = { BlockingSink(releaseGate()).also { sinks += it } },
+        post = { posted.put(it) },
+        wallClock = NanoClock { System.nanoTime() },
+        cpuClock = NanoClock { 0L },
+        onEnded = { ended += it },
+    )
+
+    /** Runs the next posted task on the test thread, as the main looper would. */
+    private fun runNextPosted() {
+        val task = posted.poll(10, TimeUnit.SECONDS)
+        assertNotNull(task, "the render thread posted ended")
+        task.run()
+    }
+
+    @Test
+    fun stopThenPlayKeepsOneLiveLoopAndOneRelease() {
+        val gates = ArrayList<CountDownLatch>()
+        val s = session { CountDownLatch(1).also { synchronized(gates) { gates += it } } }
+
+        assertEquals(PlayResult.STARTED, s.play())
+        assertTrue(waitFor { sinks.size == 1 } && sinks[0].writing.await(10, TimeUnit.SECONDS))
+        val first = sinks[0]
+        assertSame(s.liveSink, first, "the live sink is published while the loop writes")
+
+        s.stop()
+        // The first loop is now leaving: its write returned, its release waits on the gate.
+        assertEquals(PlayResult.NOT_ENDED, s.play(), "Play while the first loop is stopping")
+        Thread.sleep(50)
+        assertEquals(1, sinks.size, "no second sink while the first loop is stopping")
+        synchronized(gates) { gates[0].countDown() }
+        runNextPosted()
+        assertEquals(listOf(LoopEnd.STOPPED), ended.toList())
+
+        assertEquals(PlayResult.STARTED, s.play())
+        assertTrue(waitFor { sinks.size == 2 } && sinks[1].writing.await(10, TimeUnit.SECONDS))
+        s.stop()
+        synchronized(gates) { gates.forEach { it.countDown() } }
+        runNextPosted()
+        assertEquals(listOf(LoopEnd.STOPPED, LoopEnd.STOPPED), ended.toList())
+
+        assertEquals(1, maxLive.get(), "never more than one live loop")
+        assertEquals(0, live.get())
+        assertEquals(0, wrongThreadCalls.get(), "every mixer call ran on the thread that built the mixer")
+        for (sink in sinks) {
+            assertEquals(1, sink.releases.get(), "each sink is released once")
+            assertSame(sink.creator, sink.releasedBy, "each sink is released by the thread that created it")
+        }
+        assertEquals(null, s.liveSink, "the reference is cleared before release")
+    }
+
+    @Test
+    fun playIsRefusedUntilEnded() {
+        val gate = CountDownLatch(1)
+        val s = session { gate }
+        s.stop() // Stop while idle does nothing.
+        assertTrue(posted.isEmpty())
+
+        assertEquals(PlayResult.STARTED, s.play())
+        assertTrue(waitFor { sinks.size == 1 } && sinks[0].writing.await(10, TimeUnit.SECONDS))
+        assertEquals(PlayResult.ALREADY_PLAYING, s.play(), "a second Play while playing starts nothing")
+        s.stop()
+        repeat(3) { assertEquals(PlayResult.NOT_ENDED, s.play()) }
+
+        // The loop has ended once release returns, but until "ended" runs on the main thread,
+        // Play stays refused.
+        gate.countDown()
+        assertTrue(waitFor { sinks[0].releases.get() == 1 })
+        assertEquals(PlayResult.NOT_ENDED, s.play())
+        runNextPosted()
+        assertEquals(1, sinks.size)
+
+        assertEquals(PlayResult.STARTED, s.play())
+        assertTrue(waitFor { sinks.size == 2 } && sinks[1].writing.await(10, TimeUnit.SECONDS))
+        s.stop()
+        runNextPosted()
+        assertEquals(1, maxLive.get())
+    }
+
+    private fun waitFor(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(1)
+        }
+        return condition()
+    }
+}
