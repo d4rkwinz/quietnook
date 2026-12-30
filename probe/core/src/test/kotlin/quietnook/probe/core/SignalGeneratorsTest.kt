@@ -3,6 +3,7 @@
 // not count for QN-01, QN-02 or any M0 threshold; those need a physical phone.
 package quietnook.probe.core
 
+import quietnook.probe.core.analysis.goertzelDb
 import quietnook.probe.core.signal.ChirpTrack
 import quietnook.probe.core.signal.PinkNoise
 import quietnook.probe.core.signal.Sine
@@ -164,6 +165,40 @@ class SignalGeneratorsTest {
             val expected = if (k in 0 until profile.chirpFrames) referenceChirp(k) else 0f
             assertEquals(expected, silent[i], "sample $i")
         }
+
+        // Independent of the chirp formula: the strongest frequency of the first and the last
+        // 10 ms sits at the sweep's value at the window centre (5 ms and 95 ms), and the peak
+        // is at the declared chirp level.
+        val s0 = start.toInt()
+        val end = s0 + profile.chirpFrames
+        val first = strongestHz(silent, s0, 480)
+        val last = strongestHz(silent, end - 480, 480)
+        val slope = (profile.chirpEndHz - profile.chirpStartHz) / (profile.chirpMs / 1_000.0)
+        val firstExpected = profile.chirpStartHz + slope * 0.005
+        val lastExpected = profile.chirpStartHz + slope * 0.095
+        var peak = 0f
+        for (i in s0 until end) peak = maxOf(peak, abs(silent[i]))
+        println("chirp: strongest %.0f Hz (expected %.0f) and %.0f Hz (expected %.0f), peak %.5f (declared %.5f)".format(
+            first, firstExpected, last, lastExpected, peak, profile.chirpGain))
+        assertEquals(firstExpected, first, 60.0, "first 10 ms")
+        assertEquals(lastExpected, last, 60.0, "last 10 ms")
+        assertEquals(profile.chirpGain, peak.toDouble(), 1e-3 * profile.chirpGain, "chirp peak")
+    }
+
+    /** The frequency with the highest Goertzel level, on a 10 Hz grid from 1 kHz to 10 kHz. */
+    private fun strongestHz(samples: FloatArray, from: Int, length: Int): Double {
+        var best = 0.0
+        var bestDb = Double.NEGATIVE_INFINITY
+        var f = 1_000.0
+        while (f <= 10_000.0) {
+            val db = goertzelDb(samples, f, profile.sampleRate, from, length)
+            if (db > bestDb) {
+                bestDb = db
+                best = f
+            }
+            f += 10.0
+        }
+        return best
     }
 
     @Test
@@ -177,6 +212,15 @@ class SignalGeneratorsTest {
         assertFailsWith<IllegalArgumentException> { track.schedule(1_000L + profile.chirpFrames - 1) }
         assertFailsWith<IllegalArgumentException> { track.schedule(1_000L - profile.chirpFrames + 1) }
         track.schedule(1_000L + profile.chirpFrames)
+
+        // At most eight chirps wait at once; the ninth is refused with IllegalStateException,
+        // and a finished chirp frees its place.
+        val full = ChirpTrack(profile)
+        for (i in 0 until 8) full.schedule(10_000L + i * 5_000L)
+        assertFailsWith<IllegalStateException> { full.schedule(60_000L) }
+        val buf = FloatArray(15_000)
+        full.mixInto(buf, 0, buf.size)
+        full.schedule(60_000L)
     }
 
     /** The declared chirp: linear sweep from chirpStartHz to chirpEndHz at chirpDbfs. */

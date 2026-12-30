@@ -34,7 +34,7 @@ Scope: Add a pure Kotlin/JVM module `probe/core` that generates the M0 probe's t
 
 ## Execution Flow
 1. **Entry**: `probe/core/src/main/kotlin/quietnook/probe/core/mix/Mixer.kt:render(out, frames)`: the owner (later the Android render thread; in this change a JUnit test) asks for one block of mono float samples.
-2. **Step**: `Mixer.applyPending()`: commands set since the last block (slot level, room switch, mute) are applied at the block boundary. All calls come from one thread in this change.
+2. **Step**: `Mixer.setLevel()`, `switchRoom()`, `setMuted()` and `scheduleChirp()`: each command takes effect at the call, between two `render` calls, so at a block boundary; a room that waits for a free bus starts at the end of the render chunk in which a bus frees. All calls come from one thread in this change.
 3. **Step**: `Bus.render()`: each active bus renders its five `Slot`s; each slot multiplies its generator by a smoothed gain from `ProbeProfile.levelToGain`.
 4. **Step**: `Mixer.render()`: buses are summed with linear fade envelopes whose sum stays at or below 1; a fully faded outgoing bus is returned to the preallocated pool; the sync chirp is added when scheduled; then the mute gate ramps, so it silences the chirp too.
 5. **Exit**: the filled block goes to the caller; `analysis/*` reads rendered blocks in tests.
