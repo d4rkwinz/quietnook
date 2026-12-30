@@ -54,7 +54,7 @@ Run `/dev-workflow:init` with "Deep" analysis once application code exists to po
 - The naming standard is in `.github/pr-naming/README.md`. Before branching, committing and submitting, run `node .github/pr-naming/standard.cjs check --branch '<branch>' --title '<title>'`. The PR naming GitHub Actions workflow checks the branch and title on each pull request.
 - This repository is public. Never commit personal paths, email addresses, credentials, session IDs, private evaluation data or personal captures.
 - Keep the historical HTML and its images out of the repository. Add other media only with a rights record in [docs/assets.md](../docs/assets.md) that clears it for public redistribution.
-- Orpus is the merge gate (`.orpus/config.toml`). Changes to `.dev/config.yaml`, `docs/spec.md`, `docs/prd.md`, `docs/context.md`, `docs/delivery.md` and `docs/assets.md` need owner review.
+- Orpus is the merge gate (`.orpus/config.toml`). Changes to `.dev/config.yaml`, `docs/spec.md`, `docs/prd.md`, `docs/context.md`, `docs/delivery.md`, `docs/assets.md` and `TECHSTACK.md` need owner review.
 
 ## Build Commands
 

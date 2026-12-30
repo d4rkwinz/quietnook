@@ -21,7 +21,7 @@ kind = "lead"
 
 [chain]
 mode = "note"
-owner_review = [".dev/config.yaml", "docs/spec.md", "docs/prd.md", "docs/context.md", "docs/delivery.md", "docs/assets.md"]
+owner_review = [".dev/config.yaml", "docs/spec.md", "docs/prd.md", "docs/context.md", "docs/delivery.md", "docs/assets.md", "TECHSTACK.md"]
 owner_review_since = "2026-12-30T00:00:00Z"
 trust_core = [".dev/config.yaml"]
 
