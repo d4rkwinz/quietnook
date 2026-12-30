@@ -2,7 +2,7 @@
 
 Revised 2026-12-30 after the critique of 062fe0e, the lead's decisions, the Owner's decision on publication and the tester's review of the draft criteria.
 
-## Progress: [1/16]
+## Progress: [15/16]
 
 ## 1. Toolchain
 
@@ -40,7 +40,7 @@ Every test file starts with a header comment, in its first 20 lines, saying the 
 
 ## 5. CI
 
-- [ ] 5.1 Add `probe/scripts/check_apk_manifest.py` (reads `apkanalyzer manifest print <apk>`, or `--xml <file>`; the same rules as `apk-manifest-exact`; exit 1 on any difference; standard library only) and `.github/workflows/probe-android.yml` as in the blueprint's "CI workflow layout": exactly three `uses:` and three `run:` steps, no publishing step of any kind; `on:` written as a map; no `name:` key on any step, so each step starts with `- uses:` or `- run:`; no test filter or exclusion (`-x`, `--tests`, `-Dtest`, `--exclude-task`). The workflow must not contain the words `secrets.`, `keystore`, `signing`, `upload`, `publish` or `deploy`, even in comments. · Check: `ci-workflow-shape`; the job is green on the PR head and its log shows the engine tests, the manifest check and both SHA-256 values.
+- [x] 5.1 Add `probe/scripts/check_apk_manifest.py` (reads `apkanalyzer manifest print <apk>`, or `--xml <file>`; the same rules as `apk-manifest-exact`; exit 1 on any difference; standard library only) and `.github/workflows/probe-android.yml` as in the blueprint's "CI workflow layout": exactly three `uses:` and three `run:` steps, no publishing step of any kind; `on:` written as a map; no `name:` key on any step, so each step starts with `- uses:` or `- run:`; no test filter or exclusion (`-x`, `--tests`, `-Dtest`, `--exclude-task`). The workflow must not contain the words `secrets.`, `keystore`, `signing`, `upload`, `publish` or `deploy`, even in comments. · Check: `ci-workflow-shape`; the job is green on the PR head and its log shows the engine tests, the manifest check and both SHA-256 values.
 
 ## 6. Emulator, trial, docs
 

@@ -171,15 +171,39 @@ The tester SHALL build the release APK once per evaluated head that needs the em
 - THEN a new build of the same head is used only after `apk-builds-for-head`, `apk-manifest-exact` and both emulator criteria pass again on the new file and its SHA-256 is recorded
 
 ### Requirement: Early device trial procedure
-The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass, and zero samples in the window is never a pass. A reader script in the change folder SHALL compute every result from files the run collected: the export, the host samples, the crash logs before and after, and the `dumpsys audio` file. It SHALL take the SDK level and the media volume from the export and SHALL take no typed value that a collected file can give; the only typed inputs are the Owner's two listening answers. It SHALL end with one line `RUN: Pass`, `RUN: Fail` or `RUN: Can't check yet` and exit 0, 1 or 2 to match. A unit test script beside it SHALL prove the reader's results on in-memory cases. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
+The system SHALL document, in `trial.md` of this change, an adb procedure for one locked, unplugged run of at least 60 minutes on the Owner's phone on its built-in speaker, with a fallback on the screen for every command that may be missing on the phone's Android version. Every result SHALL need positive evidence to pass: an absent record is never a pass, and zero samples in the window is never a pass. A reader script in the change folder SHALL compute every result from files the run collected: the export, the host samples, the crash logs before and after, and the `dumpsys audio` files before the install and after the run. It SHALL take the SDK level and the media volume from the export and SHALL take no typed value that a collected file can give; the only typed inputs are the Owner's two listening answers. It SHALL end with one line `RUN: Pass`, `RUN: Fail` or `RUN: Can't check yet` and exit 0, 1 or 2 to match. A unit test script beside it SHALL prove the reader's results on in-memory cases. The results are engineering evidence outside the Expo and native comparison and are not merge criteria.
 
 #### Scenario: A silent or stalled run fails
-- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second, a per-second sample is missing while the process is unchanged, a write error or a loop end is logged between the samples, an AudioHardening entry names the package on Android 17, the crash log names the package more often after the run than before, or the Owner does not hear the probe after the run while it reports playing
+- WHEN the status samples show fewer frames than 0.999 × 48 000 per elapsed second (on the emulator only, the corrected rate of the scenario below), an underrun is counted in the window or between samples A and B, two consecutive per-second samples are more than 2 s apart while the process is unchanged, a write error or a loop end is logged between the samples, a render peak in the window is below −60 dBFS, an AudioHardening entry that the dump before the install did not hold names the package on Android 17, the crash log names the package more often after the run than before, or the Owner does not hear the probe after the run while it reports playing
 - THEN the reader reports Fail for that result
 
 #### Scenario: Zero samples in the window is never a pass
-- WHEN the window holds fewer than floor(W1 − W0 − 10 s) − 2 state samples or underrun samples, or the first or last of them is more than 2 s from the window's edges
+- WHEN the window holds fewer than ⌈0.99 × floor(W1 − W0 − 10 s)⌉ state samples or underrun samples, or the first or last of them is more than 2 s from the window's edges
 - THEN each row that reads window samples reports Fail when sample B has the run ID and PID of sample A, and Can't check yet otherwise
+
+#### Scenario: The emulator's audio clock corrects Continuity on the emulator only
+- WHEN both samples say `target` emulator, the export's own device record names an emulator image (manufacturer `Google`, model `sdk_gphone(64)?_(arm64|x86_64|x86)`), Underruns reads Pass, and the first and last valid timestamps of the window are at least 180 s apart with an audio clock error e of at most 0.5 %
+- THEN Continuity expects 0.999 × 48 000 × (1 + e) frames per elapsed second and prints e with "corrected for the emulator's audio clock"; in every other case, including any sample with `target` device, a phone record or a missing record, it uses the uncorrected rule
+
+#### Scenario: Only a proven emulator run may use a short window
+- WHEN `--min-window` is below 3 600 s and the samples are not both typed emulator, or the export's device record is missing or does not name an emulator image
+- THEN the reader prints its reason, no rows and no RUN line, and exits 3
+
+#### Scenario: Sample B must close the window
+- WHEN sample B is not later than sample A, or, in the same run, was taken before the window ended
+- THEN Continuity, Volume and System clock cannot report Pass, and the RUN line is not Pass
+
+#### Scenario: A failed or repeated sample leaves no file to misread
+- WHEN `sample` fails, or its `--out` file already exists
+- THEN it exits 3, writes no file and leaves an existing file unchanged
+
+#### Scenario: Hardening reads complete dumps only
+- WHEN either `dumpsys audio` file on Android 17 is missing, empty, lacks the hardening or audio routes heading, or holds a dump timeout
+- THEN Hardening reports Can't check yet
+
+#### Scenario: A phone below Android 10 cannot pass
+- WHEN the device record says an SDK below 29, where the foreground service type cannot be read
+- THEN Survival cannot report Pass and the reader prints that the trial needs Android 10 or later
 
 #### Scenario: An export of another run cannot pass
 - WHEN the export's header names another run ID than sample A
@@ -203,7 +227,7 @@ The system SHALL document, in `trial.md` of this change, an adb procedure for on
 
 #### Scenario: The reader's cases pass without a device
 - WHEN `trial_read_test.py` runs under `python3 -I`
-- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input and clock-edge cases, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
+- THEN its good, killed, restarted, stalled, silent, disturbed, logger-dead, other-run, missing-input, clock-edge, coverage, emulator-correction, sample B, sample command and hardening-baseline cases, at least 25, each give the row results that `trial.md` section 4 states, and it prints `TRIAL READER CASES OK` with the number of cases and exits 0
 
 #### Scenario: A broken reader fails its cases
 - WHEN a copy of the reader passes every row, skips the export's run ID check or skips the zero-sample rule

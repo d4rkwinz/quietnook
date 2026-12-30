@@ -38,7 +38,7 @@ EMULATOR_CLOCK_MAX = 0.005  # and is trusted only within 0.5 %
 EMULATOR_MANUFACTURER = "Google"
 EMULATOR_MODEL = re.compile(r"sdk_gphone(64)?_(arm64|x86_64|x86)")
 MIN_FGS_SDK = 29  # getForegroundServiceType, and so fgs_type, needs Android 10
-PEAK_FLOOR_MDB = -60000  # render_stats peak below -60 dBFS is digital silence (trial.md section 4)
+PEAK_FLOOR_MDB = -60000  # below -60 dBFS the engine rendered silence; the preset peaks near -37 dBFS (trial.md section 4)
 RENDER_STATS_GAP_S = 10  # render_stats every second of rendered audio; a gap above 10 s is missing
 # A complete `dumpsys audio` prints the hardening section and, after it, the audio routes.
 DUMPSYS_HEADINGS = ("## Hardening enforcement", "Audio routes:")

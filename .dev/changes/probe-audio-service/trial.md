@@ -1,6 +1,6 @@
 # Early device check and emulator smoke: probe-audio-service
 
-Draft, revised 2026-12-30 after the critique of 062fe0e and after the tester's review of the draft criteria. Task 6.2 writes `trial_read.py` and `trial_read_test.py` and fills in the exact output forms after the AVD rehearsal.
+Revised 2026-12-30 after the critique of 062fe0e, the tester's review of the draft criteria, the AVD rehearsals and the review of 935a6af. `trial_read.py` and `trial_read_test.py` are in this folder; the output forms below are the reader's real lines.
 
 **Evidence boundary.** Everything here is engineering evidence only. The early device check is outside the Expo and native comparison (plan, rule 9): its numbers are never reported for either candidate, and they do not count for QN-01, QN-02 or an M0 threshold. Phone results are not merge criteria. Without a recorder, the check shows that audio was submitted to the built-in speaker and presented without interruption, and that the Owner heard it before and after the window. It does not show that the sound was heard throughout.
 
@@ -8,7 +8,7 @@ Draft, revised 2026-12-30 after the critique of 062fe0e and after the tester's r
 
 **Rule for every result: an absent record is never a pass.** Each Pass below names the records that must be present, and how many. A record that is missing where the rule needs it gives Fail when the process was alive (same run ID and PID), and Can't check yet otherwise. Zero samples in the window is never a Pass.
 
-**Rule for every input: nothing typed that a file can give.** The reader takes every value it judges from a file the run collected: the samples, the export, the crash logs and the `dumpsys audio` file. The only typed inputs are the two listening answers, which record what the Owner heard; a missing answer gives Can't check yet.
+**Rule for every input: nothing typed that a file can give.** The reader takes every value it judges from a file the run collected: the samples, the export, the crash logs and the two `dumpsys audio` files, before the install and after the run. The only typed inputs are the two listening answers, which record what the Owner heard; a missing answer gives Can't check yet.
 
 Names used below:
 
@@ -107,7 +107,7 @@ Every command that may be missing on the phone's Android version has a fallback 
 
 ### 3.1 Before the day
 
-- The Owner answers plan O7 (phone model, Android version) and agrees to O4 (probe app only, Do Not Disturb, airplane mode, Wi-Fi and Bluetooth off, no personal data read, uninstall and restore at the end). The Owner also agrees that the probe plays aloud on the speaker for over an hour (proposal, Q10), and says whether the model name may appear in the public PR (Q8).
+- The phone runs Android 10 (SDK 29) or later. Below that, `fgs_type` cannot be read, so Survival cannot pass and the reader says so; do not run the trial on such a phone. The Owner answers plan O7 (phone model, Android version) and agrees to O4 (probe app only, Do Not Disturb, airplane mode, Wi-Fi and Bluetooth off, no personal data read, uninstall and restore at the end). The Owner also agrees that the probe plays aloud on the speaker for over an hour (proposal, Q10), and says whether the model name may appear in the public PR (Q8).
 - The phone has a screen lock (at least swipe) and "Power button instantly locks" on, so the keyguard locks when the screen goes off. Without a lock screen the keyguard never locks and the run cannot be read.
 - The Owner writes down whether Developer options and USB debugging were on before, turns both on, and accepts "Always allow from this computer" when the Mac first connects.
 - **Unplug check, 2 minutes.** With the probe not yet installed: unplug the cable, press the power button, wait 2 minutes, plug it in without waking the screen, and run `adb -d shell cat /proc/uptime`. Then look at the screen: write down whether unplugging turned the screen on, and whether adb answered while the phone was locked. If adb did not answer while locked, sample B in 3.8 is taken after the Owner unlocks the phone; the window has already ended at the replug, so this is allowed.
@@ -136,13 +136,14 @@ adb -d logcat -g
 
 Fallbacks: if `cmd media_session volume` is missing, open the volume panel and write the media volume step. If a `settings get` line prints `null`, read that setting in Quick Settings.
 
-`logcat -g` prints one line per buffer (for example `main`, `system`, `crash`) with its size: write each buffer's name and size; 3.10 restores them one by one. `zen_mode` is 0 (off), 1 (priority), 2 (none) or 3 (alarms); 3.10 restores it. On Android 17 (SDK 37) also record the audio hardening lines before the probe is installed: `adb -d shell dumpsys audio | grep -c AudioHardening`. This check does not change the hardening mode.
+`logcat -g` prints one line per buffer (for example `main`, `system`, `crash`) with its size: write each buffer's name and size; 3.10 restores them one by one. `zen_mode` is 0 (off), 1 (priority), 2 (none) or 3 (alarms). Only when it is 0 does 3.4 turn Do Not Disturb on and 3.10 turn it off again. When it is not 0, Do Not Disturb is already on, perhaps from a schedule, a bedtime mode or a timer: leave it alone in 3.4 and 3.10, because `set_dnd` writes the manual setting, and restoring it by hand would leave a manual Do Not Disturb with no end. On Android 17 (SDK 37) or later, 3.3 also saves `dumpsys audio` before the probe is installed, so that the reader counts only hardening lines that appear after the install. This does not change the hardening mode.
 
 ### 3.3 Install and check the build
 
 ```
 (cd "$L" && shasum -a 256 -c probe.apk.sha256)
 adb -d logcat -d -b crash | grep -F "$PKG" > "$D/crash-before.txt"
+adb -d shell dumpsys audio > "$D/dumpsys-audio-before.txt"
 adb -d uninstall $PKG
 adb -d install "$L/probe.apk"
 adb -d shell dumpsys package $PKG | grep -E 'versionName|targetSdk|flags='
@@ -151,7 +152,7 @@ adb -d shell cmd appops get $PKG RUN_ANY_IN_BACKGROUND
 adb -d shell dumpsys deviceidle whitelist | grep -c $PKG
 ```
 
-The hash check must print `probe.apk: OK` with the value of section 1. `crash-before.txt` is the crash baseline: the crash buffer lines that name the probe before this install (usually none, so the file may be empty). The first `uninstall` may say the package is unknown; that is fine. Expect `versionName=m0-` plus the first 12 characters of `$H`, no `DEBUGGABLE` flag, and a whitelist count of 0. `get-standby-bucket` needs Android 9; below that, write "n/a". Do not change the standby bucket, background permission or battery optimization: they are part of what the check observes.
+The hash check must print `probe.apk: OK` with the value of section 1. `crash-before.txt` is the crash baseline: the crash buffer lines that name the probe before this install (usually none, so the file may be empty). `dumpsys-audio-before.txt` is the hardening baseline, needed on SDK 37 or later only; like the dump after the run it names other apps, and it is deleted after the reading. The first `uninstall` may say the package is unknown; that is fine. Expect `versionName=m0-` plus the first 12 characters of `$H`, no `DEBUGGABLE` flag, and a whitelist count of 0. `get-standby-bucket` needs Android 9; below that, write "n/a". Do not change the standby bucket, background permission or battery optimization: they are part of what the check observes.
 
 ### 3.4 Set the trial conditions
 
@@ -159,12 +160,12 @@ The hash check must print `probe.apk: OK` with the value of section 1. `crash-be
 adb -d shell cmd connectivity airplane-mode enable
 adb -d shell svc wifi disable
 adb -d shell svc bluetooth disable
-adb -d shell cmd notification set_dnd priority
+adb -d shell cmd notification set_dnd priority   # only when 3.2 recorded zen_mode 0
 adb -d shell cmd media_session volume --stream 3 --set <index>
 adb -d logcat -G 16M
 ```
 
-Fallbacks: airplane mode, Wi-Fi, Bluetooth and Do Not Disturb (priority) in Quick Settings; media volume with the volume keys. Airplane mode can leave Wi-Fi and Bluetooth on, so read both again with the `settings get` lines of 3.2 and check they print 0. Then check `zen_mode` prints 1. Disconnect any paired Bluetooth audio device by turning it off as well.
+Fallbacks: airplane mode, Wi-Fi, Bluetooth and Do Not Disturb (priority) in Quick Settings; media volume with the volume keys. Airplane mode can leave Wi-Fi and Bluetooth on, so read both again with the `settings get` lines of 3.2 and check they print 0. Then check `zen_mode` prints 1, or, when 3.2 recorded another value than 0 and `set_dnd` was skipped, that value. Disconnect any paired Bluetooth audio device by turning it off as well.
 
 `<index>` is about half the maximum unless the Owner chooses another comfortable level; write it on the sheet. The reader does not take it from the sheet: it reads the media volume from the export (section 4). The probe never changes the device volume itself.
 
@@ -188,9 +189,11 @@ Fallback: press Play on the screen. Wait 30 s. **The Owner confirms hearing the 
 python3 -I $READER sample --target device --out "$D/sample-A.json"
 ```
 
-`--target device` makes the reader use `adb -d`; `--target emulator` uses `adb -e` (section 5). The reader reads the Mac's `CLOCK_MONOTONIC_RAW` before and after `adb shell cat /proc/uptime`, then reads the status row with `adb shell content query --uri $STATUS`, and writes the sample file of section 4. It prints `state`, `run_id`, `pid`, `frames_rendered` and `fgs_type`. Expect `state=playing` and `fgs_type=2`; if not, stop here.
+`--target device` makes the reader use `adb -d`; `--target emulator` uses `adb -e` (section 5). The reader reads the Mac's `CLOCK_MONOTONIC_RAW` before and after `adb shell cat /proc/uptime`, then reads the status row with `adb shell content query --uri $STATUS`, and writes the sample file of section 4. It prints `state`, `run_id`, `pid`, `frames_rendered` and `fgs_type`. Expect `state=playing` and `fgs_type=2`; if not, stop here. `sample` refuses an `--out` file that already exists, before any adb call, and writes its file only when both reads succeeded; a failed `sample` leaves no file. To retry, run the same command again.
 
 ### 3.7 Unplug, then lock
+
+Just before step 1, check that the screen is still on and shows the probe: `adb -d shell dumpsys power | grep -E 'mWakefulness='` prints `mWakefulness=Awake`. With a short screen timeout (3.2 recorded `screen_off_timeout`) the screen may already be off; then the power press of step 2 would turn it on, and the run is wasted. If it went off, wake and unlock the phone, check that the probe still plays, and check again.
 
 In this order, without a pause:
 
@@ -207,7 +210,7 @@ Plug the cable in. Do not wake the screen.
 python3 -I $READER sample --target device --out "$D/sample-B.json"
 ```
 
-If adb does not answer while the phone is locked (see the unplug check of 3.1), the Owner unlocks the phone and the command runs then. **The Owner listens again** before anything is stopped and writes "heard after: yes" or "no".
+Sample B must be taken after the replug, never before: the reader checks that it is later than sample A and, in the same run, at or after W1. If adb does not answer while the phone is locked (see the unplug check of 3.1), the Owner unlocks the phone and the command runs then. **The Owner listens again** before anything is stopped and writes "heard after: yes" or "no".
 
 ### 3.9 Collect
 
@@ -228,7 +231,7 @@ On Android 17 (SDK 37) or later only:
 adb -d shell dumpsys audio > "$D/dumpsys-audio.txt"
 ```
 
-The reader checks that the export's header names the run of sample A, so a typing error in `RUN` cannot pass. Collect only the probe's own log lines: the full log of a personal phone holds other apps' data. `dumpsys-audio.txt` names other apps too: the reader counts its lines and the probe's hardening lines itself, and the file is deleted after the reading of section 4. Keep the other files private; report only derived numbers. `logcat --pid` needs Android 7, which minSdk 24 guarantees.
+The reader checks that the export's header names the run of sample A, so a typing error in `RUN` cannot pass. Collect only the probe's own log lines: the full log of a personal phone holds other apps' data. `dumpsys-audio.txt` names other apps too: the reader counts its lines and the probe's hardening lines itself, and section 4 deletes it, with `dumpsys-audio-before.txt`, right after the reading. Keep the other files private; report only derived numbers. `logcat --pid` needs Android 7, which minSdk 24 guarantees.
 
 ### 3.10 Stop, uninstall, restore
 
@@ -238,30 +241,33 @@ adb -d uninstall $PKG
 adb -d shell cmd connectivity airplane-mode disable
 adb -d shell svc wifi enable
 adb -d shell svc bluetooth enable
-adb -d shell cmd notification set_dnd <mode>
+adb -d shell cmd notification set_dnd off   # only when 3.2 recorded zen_mode 0
 adb -d shell cmd media_session volume --stream 3 --set <recorded index>
 adb -d logcat -b main -G <recorded main size>
 adb -d logcat -b system -G <recorded system size>
 adb -d logcat -b crash -G <recorded crash size>
 ```
 
-Write one `logcat -b <buffer> -G <size>` line for each buffer that 3.2 recorded, with that buffer's recorded size; the three lines above are the usual set. Skip the airplane, Wi-Fi or Bluetooth line when that setting had the same value at 3.2. `<mode>` restores the recorded `zen_mode`: 0 `off`, 1 `priority`, 2 `none`, 3 `alarms`. Fallbacks: Quick Settings and the volume keys; uninstall from the launcher. Check each value again with the commands of 3.2 (including `logcat -g`, buffer by buffer) and compare it with the sheet.
+Write one `logcat -b <buffer> -G <size>` line for each buffer that 3.2 recorded, with that buffer's recorded size; the three lines above are the usual set. Skip the airplane, Wi-Fi or Bluetooth line when that setting had the same value at 3.2. Skip the `set_dnd` line when 3.2 recorded a `zen_mode` other than 0: 3.4 did not change it. Fallbacks: Quick Settings and the volume keys; uninstall from the launcher. Check each value again with the commands of 3.2 (including `logcat -g`, buffer by buffer) and compare it with the sheet.
 
 Last, after the final adb command: the Owner turns USB debugging and Developer options back to their recorded state on the phone, revokes the Mac's authorization if it was new (Developer options, "Revoke USB debugging authorizations", before turning Developer options off), and checks in Settings that Developer options shows the recorded state. Write the result on the sheet.
 
 ## 4. Reading the results
 
 ```
-python3 -I $READER read --export "$D/run-export.jsonl" --sample-a "$D/sample-A.json" --sample-b "$D/sample-B.json" --heard-before yes --heard-after yes --crash-before "$D/crash-before.txt" --crash-after "$D/crash-after.txt" --dumpsys-audio "$D/dumpsys-audio.txt"
+python3 -I $READER read --export "$D/run-export.jsonl" --sample-a "$D/sample-A.json" --sample-b "$D/sample-B.json" --heard-before yes --heard-after yes --crash-before "$D/crash-before.txt" --crash-after "$D/crash-after.txt" --dumpsys-audio-before "$D/dumpsys-audio-before.txt" --dumpsys-audio "$D/dumpsys-audio.txt"
+rm -f "$D/dumpsys-audio-before.txt" "$D/dumpsys-audio.txt"
 ```
 
-Leave out `--dumpsys-audio` below SDK 37. Write the Owner's answers as `--heard-before` and `--heard-after` (`yes` or `no`).
+Leave out both `--dumpsys-audio` arguments below SDK 37. The `rm` line deletes both `dumpsys audio` files once the 11 lines are written down: they name the Owner's other apps. Write the Owner's answers as `--heard-before` and `--heard-after` (`yes` or `no`).
 
 **Inputs.**
 
 - A sample file is one JSON object: `{"target": "device" or "emulator", "mac_before_ns": …, "uptime_s": …, "mac_after_ns": …, "status": {the status row}}`. `mac_before_ns` and `mac_after_ns` are the Mac's `CLOCK_MONOTONIC_RAW` around the `/proc/uptime` read, and `status` holds every column of the status row (blueprint, Status row).
-- The SDK comes from the export's `device` record. The media volume comes from the export's `state_sample` records. The crash counts are the lines of the two crash files. Hardening comes from the lines of the `dumpsys audio` file.
-- `--min-window` is 3 600 s by default. A lower value is accepted only when both sample files say `"target": "emulator"` (section 5); otherwise the reader stops with exit 3 and no RUN line.
+- The SDK comes from the export's `device` record. The media volume comes from the export's `state_sample` records. The crash counts are the lines of the two crash files. Hardening comes from the lines of the two `dumpsys audio` files, before the install and after the run.
+- `--min-window` is 3 600 s by default. A lower value is accepted only on the emulator, proven as below; otherwise the reader stops with exit 3 and no RUN line.
+- **The emulator is proven by the run, not by typing.** The emulator rules (a `--min-window` below 3 600 s, and the Continuity correction below) apply only when both sample files say `"target": "emulator"` and the export's own `device` record names an Android emulator image: `manufacturer` exactly `Google` and `model` exactly `sdk_gphone_x86`, `sdk_gphone_arm64`, `sdk_gphone64_x86_64`, `sdk_gphone64_arm64` or another `sdk_gphone(64)?_(arm64|x86_64|x86)`. qn-probe-37 writes `Google` and `sdk_gphone64_arm64`. A phone reached with `adb -e` (for example over TCP/IP) or a typed `--target emulator` is not enough, and a missing or unclear `device` record counts as a phone. (Added on 2026-12-30, before any phone run, after the review of 935a6af.)
+- **Sample B closes the window.** Sample B's `elapsed_ns` must be later than sample A's, and, when sample B has the run ID and PID of sample A and a window was found, its `run_elapsed_ns` must be at or after W1. Otherwise Continuity, Volume and System clock cannot read Pass: a Pass becomes Can't check yet with the reason, and a Fail stays Fail. Sample A's file given twice, or a sample B taken before the replug, therefore cannot pass. (Added on 2026-12-30, before any phone run, after the review of 935a6af.)
 - An argument that names a file the reader cannot read gives Can't check yet for each row that needs it. A missing `--heard-before` or `--heard-after` gives Heard Can't check yet.
 
 **Same run.** The export's header `run_id` must equal sample A's `run_id`. When it does not, the reader prints "export is of another run", and no row that reads the export can pass: Window, Route, Volume, Underruns, Hardening and Audio clock read Can't check yet; Survival and Continuity read Fail when the samples alone show it, and Can't check yet otherwise.
@@ -279,15 +285,17 @@ Output form: each row line is the row name with a colon, the result, then the va
 | Window | W1 − W0 ≥ the minimum window, and every `state_sample` of the window has `locked=1` | No coverage while sample B has A's run ID and PID | Shorter window, a sample with `locked=0`, no `power` record P, no W0 or no W1 |
 | Heard | Both Owner answers are yes | Either answer is no while the status said playing | An answer is missing |
 | Route | A `route` record with `type=2` (built-in speaker) before W0, no `route` record with another type up to W1, and `route_type=2` in every `state_sample` of the window | No coverage while sample B has A's run ID and PID | Any other type, or no `route` record before W0 |
-| Volume | v, the `music_volume` of the last `state_sample` before W0, is above 0; every `state_sample` of the window has `music_volume` = v; and so does the first `state_sample` at or after sample B's time | No coverage while sample B has A's run ID and PID | v is 0 or missing, any other value in the window, or no `state_sample` at or after sample B |
-| Survival | Sample B has the run ID and PID of sample A; every `state_sample` of the window has `foreground=1`, `fgs_type=2` and `playing=1`; `crash-after.txt` has as many lines as `crash-before.txt` | Another run ID or PID, a sample with `foreground=0`, another `fgs_type` or `playing=0`, a `service` record other than `foreground` in the window, more crash lines after than before, or no coverage while sample B has A's run ID and PID | Sample A or B missing, or a crash file missing |
+| Volume | v, the `music_volume` of the last `state_sample` before W0, is above 0; every `state_sample` of the window has `music_volume` = v; and so does the first `state_sample` at or after sample B's time. Every `render_stats` record of the window has `peak_mdb` at or above −60 000 (−60 dBFS), and no two of them, or a window edge (W0 + 10 s, W1) and the nearest one, are more than 10 s apart | A `render_stats` peak below −60 dBFS (the engine rendered silence), or `render_stats` more than 10 s apart, or no coverage, while sample B has A's run ID and PID | v is 0 or missing, any other value in the window, or no `state_sample` at or after sample B; `render_stats` missing while the PID changed |
+| Survival | Sample B has the run ID and PID of sample A; every `state_sample` of the window has `foreground=1`, `fgs_type=2` and `playing=1`; `crash-after.txt` has as many lines as `crash-before.txt`; the `device` record says SDK 29 or above | Another run ID or PID, a sample with `foreground=0`, another `fgs_type` (not judged below SDK 29) or `playing=0`, a `service` record other than `foreground` in the window, more crash lines after than before, or no coverage while sample B has A's run ID and PID | Sample A or B missing, a crash file missing, no `device` record, or SDK below 29: the reader then also prints "the trial needs Android 10 (SDK 29) or later" |
 | Continuity | `state=playing` in samples A and B, and `frames_rendered(B) − frames_rendered(A) ≥ 0.999 × 48 000 × (elapsed_ns(B) − elapsed_ns(A)) / 10⁹` | Fewer frames, a state other than playing, a `write_short` with `written < 0` or a `loop_ended` record between A and B | Sample A or B missing |
-| Underruns | Every `underrun_sample` of the window has `ok=1` and `delta=0`, and no two consecutive `underrun_sample` or `state_sample` records are more than 2 s apart | A `delta` above 0, a gap above 2 s while the PID is unchanged, or no coverage while sample B has A's run ID and PID | A sample with `ok=0` and no Fail |
-| Hardening | The `device` record says SDK 37 or above, the `dumpsys audio` file has lines, and none of its `AudioHardening` lines names the package. Below SDK 37 the row reads "n/a", which counts as Pass | One or more such lines | SDK 37 or above with the file missing or empty, or no `device` record |
+| Underruns | Every `underrun_sample` of the window has `ok=1` and `delta=0`, no two consecutive `underrun_sample` or `state_sample` records are more than 2 s apart, and the status rows' `underruns(B) − underruns(A)` is 0 | A `delta` above 0, `underruns(B) − underruns(A)` above 0 (this covers the lock and the replug, which the window's samples from W0 + 10 s do not), a gap above 2 s while the PID is unchanged, or no coverage while sample B has A's run ID and PID | A sample with `ok=0`, or a status `underruns` of −1 or missing, and no Fail |
+| Hardening | The `device` record says SDK 37 or above, both `dumpsys audio` files are complete (each holds the lines `## Hardening enforcement` and `Audio routes:`, and no `DUMP TIMEOUT`), and no `AudioHardening` line that names the package is in the dump after the run without being, word for word, in the dump before the install. Below SDK 37 the row reads "n/a", which counts as Pass | One or more such new lines | SDK 37 or above with either file missing, empty or incomplete, or no `device` record |
 | System clock | With d = (uptime_B − uptime_A) − (mid_B − mid_A), mid the midpoint of `mac_before_ns` and `mac_after_ns` of each sample, rtt = `mac_after_ns` − `mac_before_ns`, and u = (rtt_A + rtt_B) / 2 plus 0.02 s (10 ms resolution at each end): \|d\| + u ≤ 1 s | \|d\| − u > 1 s | Otherwise, or a sample missing |
 | Audio clock | From the first and last `timestamp` with `ok=1` in the window, at least 3 000 s apart: e = (Δframe_position / 48 000) / (Δts_ns / 10⁹) − 1, printed in ppm and as e × 3 600 s per hour; \|e × 3 600\| ≤ 1 s | \|e × 3 600\| > 1 s | Fewer than two valid timestamps 3 000 s apart |
 
-**Continuity on the emulator only.** The Continuity row above is the phone rule and the only rule for any sample with `"target": "device"`. When both sample files say `"target": "emulator"` (the same guard as a `--min-window` below 3 600 s), the expected rate is 48 000 × (1 + e) frames per second instead of 48 000, with e = (Δframe_position / 48 000) / (Δts_ns / 10⁹) − 1 from the first and last `timestamp` with `ok=1` in the window, at least 180 s apart, and only when |e| ≤ 0.5 %. The 0.999 factor stays. A stall lowers e as well as the frame count, so the correction is trusted only when Underruns reads Pass in the same run; otherwise, or without two such timestamps, or with |e| above 0.5 %, the uncorrected rule applies. A corrected row prints e and says "corrected for the emulator's audio clock". This rule was added after the first AVD rehearsal (section 5): the AVD's audio sink drained about 0.18 % slower than its boot clock, with no underrun, so 48 000 frames per second of boot time was the wrong yardstick there.
+**Continuity on the emulator only.** The Continuity row above is the phone rule and the only rule for any sample with `"target": "device"`. When the run is proven to be on the emulator (both sample files say `"target": "emulator"` and the export's `device` record names an emulator image, as above; the same guard as a `--min-window` below 3 600 s), the expected rate is 48 000 × (1 + e) frames per second instead of 48 000, with e = (Δframe_position / 48 000) / (Δts_ns / 10⁹) − 1 from the first and last `timestamp` with `ok=1` in the window, at least 180 s apart, and only when |e| ≤ 0.5 %. The 0.999 factor stays. A stall lowers e as well as the frame count, so the correction is trusted only when Underruns reads Pass in the same run; otherwise, or without two such timestamps, or with |e| above 0.5 %, the uncorrected rule applies. A corrected row prints e and says "corrected for the emulator's audio clock". This rule was added after the first AVD rehearsal (section 5): the AVD's audio sink drained about 0.18 % slower than its boot clock, with no underrun, so 48 000 frames per second of boot time was the wrong yardstick there.
+
+**The silence floor.** `render_stats` prints the peak of each second of rendered audio in milli-dBFS, and −200 000 for digital silence. The trial preset, rendered by the core `Mixer` on the JVM (2026-12-30, 1 800 one-second intervals, as `RenderLoop` measures them), peaks between −37.2 and −35.5 dBFS in every second, the first one included. The floor of −60 dBFS is about 23 dB below the quietest of those seconds, so it fails only an engine that renders silence or nearly so, never the preset at its own level. The floor judges the engine's output before the device volume; the device volume is the `music_volume` of the same row. (Added on 2026-12-30, before any phone run, after the review of 935a6af.)
 
 `/proc/uptime` has 10 ms resolution, so each uptime reading can be off by up to 0.01 s; the two ends give the 0.02 s in u. `/proc/uptime` counts time in suspend (`CLOCK_BOOTTIME`). `ts_ns` is the `AudioTimestamp` time, which uses `CLOCK_MONOTONIC`; while audio plays the phone does not suspend, so the two agree in the window. The Audio clock row therefore measures the audio clock against the phone's own clock; its drift against the Mac is that row plus the System clock row. The 1 s bounds borrow the proposed M0 clock threshold to read this check; they freeze nothing.
 
@@ -295,9 +303,9 @@ Output form: each row line is the row name with a colon, the result, then the va
 
 **The run passes** only when every row passes (Hardening "n/a" counts as Pass): `RUN: Pass`, exit 0. Any Fail fails the run: `RUN: Fail`, exit 1. Otherwise the run is `RUN: Can't check yet`, exit 2, and may be repeated on another day.
 
-**Proven before the run.** Criterion `trial-reader-cases` runs `trial_read_test.py`, whose in-memory cases cover a good run, killed, restarted, stalled, silent, disturbed and logger-dead runs, an export of another run, missing answers, a missing `dumpsys audio` file on SDK 37, and clock and audio clock values inside, outside and on the edge of their bounds: at least 25 cases, each asserting the row results this section states. The test exits non-zero on any failed case and prints `TRIAL READER CASES OK <n>` only when all n pass. Break 7 of `named-tests-catch-breaks` shows that the cases can fail: a reader copy that passes every row, skips the run ID check or skips the zero-sample rule makes the test fail.
+**Proven before the run.** Criterion `trial-reader-cases` runs `trial_read_test.py`, whose in-memory cases cover a good run, killed, restarted, stalled, silent, disturbed and logger-dead runs, an export of another run, missing answers, a missing `dumpsys audio` file on SDK 37, and clock and audio clock values inside, outside and on the edge of their bounds; the 99 % coverage rule (exactly N passes, N − 1 fails); the emulator Continuity correction and each of its guards, including a phone record or a missing record with samples typed emulator; sample B that is sample A's file, taken before the unplug or inside the window; a failed or repeated `sample`; underruns around the lock; digital silence; incomplete or old `dumpsys audio` files; and a phone below Android 10: at least 25 cases, each asserting the row results this section states. The test exits non-zero on any failed case and prints `TRIAL READER CASES OK <n>` only when all n pass. Break 7 of `named-tests-catch-breaks` shows that the cases can fail: a reader copy that passes every row, skips the run ID check or skips the zero-sample rule makes the test fail.
 
-**Recorded, not judged:** battery level and charge counter at the start and end of the window and their drop per hour; temperature rise; PSS; GC count and bytes over the window; render thread CPU share, the sum of `cpu_ns` over the sum of `wall_ns` of the window's `render_stats` records, printed as a percentage of one core (a value, not a pass rule); worst block time; short writes that completed; `getBufferSizeInFrames`; standby bucket; whether unplugging turned the screen on; master peak and RMS; the volume index the Owner chose.
+**Recorded, not judged:** battery level and charge counter at the start and end of the window and their drop per hour; temperature rise; PSS; GC count and bytes over the window; render thread CPU share, the sum of `cpu_ns` over the sum of `wall_ns` of the window's `render_stats` records, printed as a percentage of one core (a value, not a pass rule); worst block time; short writes that completed; `getBufferSizeInFrames`; standby bucket; whether unplugging turned the screen on; master RMS, and the master peak beyond the silence floor of the Volume row; the volume index the Owner chose.
 
 **What this check cannot show:** whether the sound was heard throughout (no recorder), wired or Bluetooth routes, focus loss, route loss, recovery after process death and a second device class. Those stay with later changes and the M0 matrix.
 
@@ -321,7 +329,7 @@ Before the phone run, the tester runs sections 3.2 to 3.10 and section 4 on the 
 | 3.7 power button | `adb -e shell input keyevent KEYCODE_POWER` |
 | 62 minutes | 4 minutes |
 | 3.8 replug | `adb -e emu power ac on` and `adb -e emu power status charging` |
-| Section 4 | Add `--min-window 180` |
+| Section 4 | Add `--min-window 180`. Each `dumpsys audio` file is collected as on the phone; the AVD reports SDK 37 |
 
 **Listening answers are typed test inputs.** An agent tester cannot listen. The tester runs the reader three times on the same files: with `--heard-before yes --heard-after yes` (Heard must read Pass), with `--heard-before yes --heard-after no` (Heard must read Fail), and with both left out (Heard must read Can't check yet). The evaluation says: answers typed without listening; Heard exercises the reader only; audibility is the Owner's on the phone.
 
@@ -331,6 +339,6 @@ Observed on qn-probe-37, 2026-12-30, engineering evidence only:
 - `cmd media_session volume --set` left the media index unchanged on the AVD. The volume-key fallback works; the first key press only opens the volume panel.
 - The AVD's audio clock ran slow: the `timestamp` records gave −1 975 ppm with `-no-audio` and −1 771 ppm with emulator audio on, both with 0 underruns. Continuity needed 0.999 of 48 000 frames per second, so the first rehearsal's Continuity read Fail whether or not emulator audio was on (run 3: 12 025 440 frames over 251.0 s against 12 036 679). The track's writes block on a sink that drains about 0.18 % slow; the render thread is not the cause. That failure is why the emulator-only Continuity rule of section 4 was added afterwards; the phone rule did not change. The Owner's phone, whose audio clock the Audio clock row measures, is not judged by this.
 - A second rehearsal on fresh data, after the rule was written, with `-no-audio`: Continuity read Pass with e −804 ppm (11 820 960 frames over 246.4 s against 11 805 407 corrected), Underruns Pass with 232 samples and a largest gap of 1.0 s; spoil (b) still read Continuity Fail with the correction applied, and spoil (a), with Underruns at Fail, got no correction. That run skipped row 3.1, so the keyguard never locked and Window read Can't check yet; it is not a full rehearsal.
-- The same boot first ran the emulator criteria. Each `am force-stop` of `emu-play-stop-lock-kill` logs one `AudioHardening background playback ... muted` line for the package as the killed process is torn down, and `dumpsys audio` keeps it, so a rehearsal on that boot reads Hardening Fail from lines older than its own install (the sheet's "AudioHardening lines before install" shows them). Rehearse on a fresh boot, or before the criteria.
+- The same boot first ran the emulator criteria. Each `am force-stop` of `emu-play-stop-lock-kill` logs one `AudioHardening background playback ... muted` line for the package as the killed process is torn down, and `dumpsys audio` keeps it, so a rehearsal on that boot reads Hardening Fail from lines older than its own install (the sheet's "AudioHardening lines before install" shows them). Rehearse on a fresh boot, or before the criteria. Since the review of 935a6af the reader counts only lines that are not in the dump taken before the install (section 4), so these old lines no longer give a false Fail.
 
 The tester then makes three spoiled copies in `$D`, with the exact commands in the criterion, and runs the reader on each with the same other arguments: (a) the `state_sample` and `underrun_sample` records of 30 s of the window removed: Survival or Underruns must read Fail; (b) sample B's `frames_rendered` lowered by just over 1 % of the frames between A and B: Continuity must read Fail; (c) every `route` record and `route_type` field removed: Route must read Can't check yet. No spoiled copy may print Pass for its spoiled row or `RUN: Pass`. Spoil (b) edits the sample file format of section 4 (`status.frames_rendered`); a change to that format changes spoil (b) in the same commit. The tester records the reader's 11 lines and exit codes, and the restore check, in the evaluation, then removes `$D`.

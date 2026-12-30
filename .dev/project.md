@@ -4,24 +4,24 @@
 
 QuietNook is a mobile focus and reading companion. A reader chooses one of three places (Rainy Porch / Hiên mưa, Morning Café / Cà phê sáng, Midnight Library / Thư viện đêm), tunes five sounds and lets a focus interval pass into open-ended overtime before choosing a break. It ships in Vietnamese and English.
 
-**Current state: documentation, team setup and the M0 probe core.** The repository holds the H2.3 product, design, architecture, data and delivery documents plus the team setup. It contains no application code yet. The only code is the M0 probe under `probe/`: the JVM-only signal core, plus an Android engine library and a probe app that host it, with their own Gradle wrapper, lockfiles and probe-only commands; it serves the M0 trial only. The product technology stack stays undecided. See [README.md](../README.md) for the document map and [docs/context.md](../docs/context.md) D8 for what work the Owner has allowed.
+**Current state: documentation, team setup and the M0 probe.** The repository holds the H2.3 product, design, architecture, data and delivery documents plus the team setup. It contains no application code yet. The only code is the M0 probe under `probe/`: the JVM-only signal core, plus an Android engine library and a probe app that host it, with their own Gradle wrapper, lockfiles and probe-only commands; it serves the M0 trial only. The product technology stack stays undecided. See [README.md](../README.md) for the document map and [docs/context.md](../docs/context.md) D8 for what work the Owner has allowed.
 
 ## Tech Stack
 
-The product stack is undecided. Nothing is installed for the app. The M0 probe core under `probe/` uses Kotlin on the JVM, for the probe only.
+The product stack is undecided. Nothing is installed for the app. The M0 probe under `probe/` (the signal core, the Android engine and the probe app) uses Kotlin, on the JVM for the core and on Android for the engine and the app, for the probe only.
 
 ### Languages
-- Present today: Markdown documents, and Kotlin for the M0 probe core only.
+- Present today: Markdown documents, Kotlin for the M0 probe only (the signal core, the Android engine and the probe app), and Python for the probe's trial reader.
 - Candidates, not decisions: see [TECHSTACK.md](../TECHSTACK.md). The Owner chooses the stack after the M0 result.
 
 ### Frameworks
 - None yet. M0 compares candidates on physical Android devices ([docs/delivery.md](../docs/delivery.md)).
 
 ### Testing
-- None for the app yet. The M0 probe core has offline JVM tests (probe-only, see Build Commands); they are engineering evidence and do not count for QN-01, QN-02 or any M0 threshold. Acceptance criteria QN-01 to QN-19 are in [docs/spec.md](../docs/spec.md); the independent acceptance procedure is in [docs/delivery.md](../docs/delivery.md).
+- None for the app yet. The M0 probe has offline JVM tests for the signal core and the Android engine (probe-only, see Build Commands); they are engineering evidence and do not count for QN-01, QN-02 or any M0 threshold. Acceptance criteria QN-01 to QN-19 are in [docs/spec.md](../docs/spec.md); the independent acceptance procedure is in [docs/delivery.md](../docs/delivery.md).
 
 ### Build Tools
-- None for the app yet. The M0 probe core pins the Gradle 9.4.1 wrapper, Kotlin 2.2.10 and JDK 17 for the probe only. App tooling is pinned once the Owner chooses the stack.
+- None for the app yet. The M0 probe pins the Gradle 9.4.1 wrapper, Kotlin 2.2.10, JDK 17, AGP 9.2.1, Media3 1.11.2 and Android platform 37.0 for the probe only. App tooling is pinned once the Owner chooses the stack.
 
 ## Key Directories
 
@@ -36,7 +36,7 @@ The product stack is undecided. Nothing is installed for the app. The M0 probe c
 
 ## Architecture
 
-No application code exists yet; the only code is the M0 probe core under `probe/`. The planned runtime is described in [ARCHITECTURE.md](../ARCHITECTURE.md) and [DATA_MODEL.md](../DATA_MODEL.md): one serialized native session owner advances time and accepts settings, the UI renders immutable snapshots and sends typed intents, and audio, clock, preferences and lifecycle sit behind adapters. These are proposals until the Owner decides.
+No application code exists yet; the only code is the M0 probe under `probe/`: the signal core, the Android engine and the probe app. The planned runtime is described in [ARCHITECTURE.md](../ARCHITECTURE.md) and [DATA_MODEL.md](../DATA_MODEL.md): one serialized native session owner advances time and accepts settings, the UI renders immutable snapshots and sends typed intents, and audio, clock, preferences and lifecycle sit behind adapters. These are proposals until the Owner decides.
 
 Run `/dev-workflow:init` with "Deep" analysis once application code exists to populate this section.
 
@@ -50,7 +50,7 @@ Run `/dev-workflow:init` with "Deep" analysis once application code exists to po
 - No app code, linter or formatter configuration yet. The M0 probe core compiles with Kotlin warnings as errors.
 
 ### Testing
-- No app test suite exists yet; the M0 probe core has its own probe-only tests. When reporting, state untested behavior explicitly. Demo and simulated clocks cannot certify timing criteria.
+- No app test suite exists yet; the M0 probe's signal core and Android engine have their own probe-only tests. When reporting, state untested behavior explicitly. Demo and simulated clocks cannot certify timing criteria.
 
 ### Git
 - The naming standard is in `.github/pr-naming/README.md`. Before branching, committing and submitting, run `node .github/pr-naming/standard.cjs check --branch '<branch>' --title '<title>'`. The PR naming GitHub Actions workflow checks the branch and title on each pull request.
