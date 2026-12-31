@@ -41,6 +41,10 @@ A readable mute trace of the run in the dump after the run SHALL give Fail, befo
 - WHEN the same run is read with the dump before the install reduced from the real qn-probe-35 one, which lists two players of other processes
 - THEN Hardening reads Pass
 
+#### Scenario: A hardening line already in the dump before the install is not new
+- WHEN the same hardening line of the run's uid is in both dumps, and nothing else of the run is wrong
+- THEN Hardening reads Pass
+
 #### Scenario: An unmuted run in the late form passes
 - WHEN the same holds for two dumps in the late form
 - THEN Hardening reads Pass
@@ -167,10 +171,10 @@ Any mismatch, a second entry or an `unauthorized` entry SHALL stop the run, with
 - THEN their order is: plug the cable in without waking the screen; wait 5 s so that the replug is logged as W1; the Owner wakes and unlocks the phone without touching the probe screen and confirms the cable is in and the phone is unlocked; `pick --compare`; sample B; listen; the dump
 
 ### Requirement: No agent changes a phone setting
-Every `qn_adb` command in section 3 of `trial.md`, in a code block or inline, SHALL start with an allowed form:
+In section 3 of `trial.md`, every code-block line and every inline code span that holds `adb` as a command SHALL be a `qn_adb` command or the `qn_adb` definition; a bare `adb` there SHALL fail the case. `adb -e` SHALL stay in section 5 only. Every `qn_adb` command in section 3, in a code block or inline, SHALL start with an allowed form:
 - `install` or `uninstall`;
-- `logcat -d` or `logcat -g`;
-- `shell getprop`, `shell settings get`, `shell date`, `shell cat /proc/uptime`;
+- `logcat -d` without `-c`, or `logcat -g`;
+- `shell getprop`, `shell settings get`, `shell date '+` followed by a format only, `shell cat /proc/uptime`;
 - `shell dumpsys package`, `shell dumpsys activity services`, `shell dumpsys meminfo`, `shell dumpsys battery` with no further word, `shell dumpsys power`, `shell dumpsys deviceidle whitelist` with no further word;
 - `shell am start`, `shell am broadcast` of PLAY or STOP, `shell am get-standby-bucket`;
 - `shell cmd media_session volume --stream 3 --get`, `shell cmd appops get`;
@@ -179,7 +183,11 @@ Every `qn_adb` command in section 3 of `trial.md`, in a code block or inline, SH
 One table SHALL list every setting the trial needs, with its value, why it is needed, the Owner as the one who sets it by hand, and how to put it back. The screen lock SHALL NOT be a row: the guide SHALL say that nobody sets, changes or clears it.
 
 #### Scenario: A command outside the allowlist
-- WHEN a `qn_adb` command in section 3 of `trial.md` starts with anything else
+- WHEN a `qn_adb` command in section 3 of `trial.md` starts with anything else, or holds `shell date` without a `+` format, or `logcat -d` with `-c`
+- THEN the case on `trial.md` fails
+
+#### Scenario: A bare adb in section 3
+- WHEN a code-block line or an inline code span of section 3 runs `adb` directly (for example `adb shell settings put …`, `adb -s <serial> …` or `adb install` without `-t`)
 - THEN the case on `trial.md` fails
 
 #### Scenario: Every needed setting is in one table
@@ -187,10 +195,10 @@ One table SHALL list every setting the trial needs, with its value, why it is ne
 - THEN one table lists each setting, its value, its reason, the Owner by hand and how to put it back. Wi-Fi off and Auto Blocker are rows; Do Not Disturb and the screen lock are not.
 
 ### Requirement: The Owner listens during the hour
-The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`yes` or `no`), for listening at about minutes 20 and 40 of the window, without touching the phone. A `no` SHALL make Heard Fail at every SDK. A missing answer SHALL make Heard Can't check yet below SDK 37 and SHALL change nothing at SDK 37 and above. Any other value SHALL be a usage error, exit 3.
+The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`yes` or `no`), for listening at about minutes 20 and 40 of the window, without touching the phone. A `no` SHALL make Heard Fail at every SDK, whatever the playback status of the samples was; the old rule for `--heard-before` and `--heard-after` keeps its condition on the status. A missing answer SHALL make Heard Can't check yet below SDK 37 and SHALL change nothing at SDK 37 and above. Any other value SHALL be a usage error, exit 3.
 
 #### Scenario: A no during the hour fails
-- WHEN either answer is `no`, at SDK 35 or at SDK 37
+- WHEN either answer is `no`, at SDK 35 or at SDK 37, and whether sample A and sample B say playing or not
 - THEN Heard reads Fail
 
 #### Scenario: A missing answer below 17
@@ -209,6 +217,8 @@ The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`y
 - The hand mute proves the reporting path for a volume mute only. It does not prove that Samsung has no silent path of its own.
 - The runner reads and records the media volume, and compares it with the level agreed with the Owner, who sets it by hand.
 - The Owner checks that no alarm or timer is due in the next 80 minutes.
+- Before the hour starts, the runner checks that no emulator is running and that the machine slot covers the whole run, because a second device during the replug stops the run.
+- Section 5 says how the raw Android 17 dump of the emulator is taken (`adb -e shell dumpsys audio`, saved raw, since `dump` reads the Android 15 forms only), and that this path is for the AVD rehearsal at SDK 37, not for the phone.
 
 #### Scenario: A Can't check yet Hardening row is not a pass
 - WHEN every row reads Pass except Hardening, which reads Can't check yet
@@ -230,6 +240,14 @@ The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`y
 - whether a mute of the run is seen.
 
 The `trace:` lines are the ones that may be sent to the dev.
+
+`trial.md` SHALL say what the first phone run decides:
+- `--hand-mute-seen yes` is typed only when the hand-mute report shows `run mute seen yes` with source `streamVolume`; otherwise the hour cannot give a pass.
+- The hour starts only after the first phone run's report shows a recognised form, the run's player and the hand mute as a mute.
+
+#### Scenario: The guide says when the hour may start
+- WHEN the first phone run section of `trial.md` is read
+- THEN it holds both rules above, in sentences the case looks for
 
 #### Scenario: The trace report quotes nothing and judges nothing
 - WHEN `inspect` runs on the files of the first phone run, with and without the hand-mute dump

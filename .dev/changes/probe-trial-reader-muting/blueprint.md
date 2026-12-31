@@ -137,7 +137,7 @@ There is no full-log rule at SDK 35 (the Android 15 hardening log holds only ref
 
 ### Heard during the hour
 - `--heard-min20` and `--heard-min40`: the Owner listens at about minutes 20 and 40 of the window, without touching the phone.
-- A `no` makes Heard Fail at every SDK.
+- A `no` makes Heard Fail at every SDK, whatever the playback status of the samples was. (`--heard-before` and `--heard-after` keep their old rule, which fails a `no` only while the status says playing.)
 - A missing answer makes Heard Can't check yet below SDK 37, and changes nothing at SDK 37 and above.
 
 ### Other reader fixes
@@ -171,11 +171,14 @@ qn_adb() { [ -n "$QN_T" ] || { echo "stop: no phone picked" >&2; return 1; }; ad
 - adb over Wi-Fi is not used: Wireless debugging stays off, and a Wi-Fi entry in `adb devices -l` stops `pick`.
 - The guide never prints or saves `adb devices` output. It has no `adb -d`.
 - The emulator steps keep `adb -e`. In section 5 the row "`adb -d` → `adb -e`" becomes "`qn_adb` → `adb -e`".
+- Section 5 gains one line on the raw Android 17 dump of the emulator: it is taken with `adb -e shell dumpsys audio > "$D/dumpsys-audio.txt"` (and the same before the install), as today, because `dump` reads the Android 15 forms only. This path is for the AVD rehearsal at SDK 37; the phone at SDK 35 always uses `dump`.
+- In section 3, every code-block line and every inline code span that holds `adb` as a command is a `qn_adb` command or the `qn_adb` definition. A bare `adb` there fails the guide case. `adb -e` stays in section 5 only.
+- Before the hour starts (3.4), the runner checks that no emulator is running and that the machine slot covers the whole run: a second device during the replug stops the run at `pick --compare`.
 
 **Allowed commands.** Every `qn_adb` command in section 3, in a code block or inline, starts with one of:
 - `install`, `uninstall`;
-- `logcat -d`, `logcat -g`;
-- `shell getprop`, `shell settings get`, `shell date`, `shell cat /proc/uptime`;
+- `logcat -d` without `-c`, `logcat -g`;
+- `shell getprop`, `shell settings get`, `shell date '+…'` with a format only (no `-s`, no other argument), `shell cat /proc/uptime`;
 - `shell dumpsys package`, `shell dumpsys activity services`, `shell dumpsys meminfo`, `shell dumpsys battery` (no further word), `shell dumpsys power`, `shell dumpsys deviceidle whitelist` (no further word);
 - `shell am start`, `shell am broadcast` of the PLAY or STOP action, `shell am get-standby-bucket`;
 - `shell cmd media_session volume --stream 3 --get`, `shell cmd appops get`;
@@ -257,7 +260,11 @@ Its steps:
   - `trace: run mute seen yes|no`.
 
   Only `trace:` lines may be sent to the dev. The files stay on the Owner's Mac.
-- **What it decides:** `--hand-mute-seen yes` for the hour only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. If the form is unknown, or a count of the run is above 0, the dev reads the counts, and a later change adds the real form.
+- **What it decides**, stated in the guide in sentences the case looks for:
+  - Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. Otherwise the hour cannot give a pass.
+  - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, and the hand mute as a mute.
+
+  If the form is unknown, or a count of the run is above 0, the dev reads the counts, and a later change adds the real form.
 
 ## Errors and Edge Cases
 - No entry, two entries of any kind, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
@@ -280,14 +287,14 @@ All in `probe/trial/trial_read_test.py`, in memory or in temporary folders. The 
   - The phone time of the d1b fixture is `2026-12-31 09:35:25`, one second before the dump's own `dump time: 9:35:26 AM`, since the capture ran no `date` call.
   - Late form: synthetic, built from `android-15.0.0_r36`, marked in the file as built from source.
   - Neither is a phone result.
-- **Fail at SDK 35:** in the early form, the run's `mutedState:streamVolume` and `mutedState:appOps`, `source:appOps`, `source:streamVolume` followed by `source:none`, `call: muting`, the run uid banned, a refused start, a run piid in call/ring, faded-out or awaiting, `fading out` of a run piid, an unknown mute word; in the late form, `mutedState:opPlayAudio`.
+- **Fail at SDK 35:** in the early form, the run's `mutedState:streamVolume` and `mutedState:appOps`, `source:appOps`, `source:streamVolume` followed by `source:none`, `call: muting`, the run uid banned, a refused start, a run piid in call/ring, faded-out or awaiting, `fading out` of a run piid, an unknown mute word; in the late form, `mutedState:opPlayAudio`. The `streamVolume` fixture shows only the `mutedState` (no event line), and the `source:streamVolume` then `source:none` fixture shows only the events (`mutedState:none`), so that ignoring either one alone (m2, m3) is caught.
 - **Can't check yet:** each SDK 35 case of the spec, including one dump missing (before, after), swapped files, the run's `new player` line pushed out, an early dump taken too early, an `unread` player line, a dropped run line about a mute, and no or `no` `--hand-mute-seen`; SDK 36, 34, 29 and 24, and no device record.
-- **Pass at SDK 35:** an unmuted early pair with `--hand-mute-seen yes`, with the before dump that has no player line; the same with the real d0 and its two players; then the late form.
+- **Pass at SDK 35:** an unmuted early pair with `--hand-mute-seen yes`, with the before dump that has no player line; the same with the real d0 and its two players; the same with one hardening line of the run's uid in both dumps (m26); then the late form.
 - **SDK 37:** the old cases unchanged; a run piid in the call/ring list at SDK 37 reads what it read before.
 - **Filter:** planted names on every kind of kept and dropped line; an unknown line dropped and counted; every SDK 35 Fail fixture also fails after `dump`; `dump` writes only `--out`, refuses an existing one, writes nothing when the stub fails.
-- **Transport:** each `pick` refusal; `--record` then `--compare` with the same install and no restart prints the id; another install time, a missing probe and a restart each exit 3 with no id; a planted serial in the listing, the stub's error text and the raised exception, in no file and no printed line; every stub call is `devices -l` or starts with `-t`.
-- **Heard:** `no` at 35 and 37, missing at 35 and 37, a bad value.
-- **trial.md:** the allowlist; the table; the statements; `READER=` names a file that exists; no "n/a" Pass text; no `adb -d`.
+- **Transport:** each `pick` refusal; `--record` then `--compare` with the same install and no restart prints the id; another install time, a missing probe, another boot count and an uptime that did not grow each exit 3 with no id, each in its own case; a planted serial in the listing, the stub's error text and the raised exception, in no file and no printed line; every stub call is `devices -l` or starts with `-t`.
+- **Heard:** `no` at 35 and 37, with the samples playing and not playing; missing at 35 and 37; a bad value.
+- **trial.md:** the allowlist with `shell date '+…'` and `logcat -d` without `-c`; no bare `adb` in section 3; the table; the statements; the check before the hour; the raw Android 17 dump line of section 5; the two rules of what the first phone run decides; `READER=` names a file that exists; no "n/a" Pass text; no `adb -d`.
 - **Leftovers, trace report, runner:** as the spec says.
 
 By hand, on the phone only: the first phone run.
