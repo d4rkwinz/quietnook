@@ -58,7 +58,7 @@ On the Owner's Android 15 phone, a run that Android silenced can read Pass. The 
   - `fading out player` of a run piid.
 - [ ] At SDK 35 a dump is an Android 15 dump by its five headings alone; early or late is read from any player line and decides no row, so a before dump with no player line pairs with any after dump. A dump that is not an Android 15 dump, a missing dump, swapped files, a dump with no run player, a run start pushed out of the activity log, a dump without a readable phone time or taken too early, an unread player or list line, a dropped run line about a mute, a hardening line of the run, and a missing or `no` `--hand-mute-seen` each read Can't check yet.
 - [ ] At SDK 35, a complete, unmuted pair of dumps of the right moment, with `--hand-mute-seen yes`, reads Pass, first in the early form, then in the late form.
-- [ ] At SDK 37 and above every old case passes unchanged, except two that assert the "n/a" rule and are rewritten. The three lists are not read there.
+- [ ] At SDK 37 and above every old case passes unchanged, except two that assert the "n/a" rule and three `sample` cases that used `--target device`, which are rewritten. The three lists are not read there.
 - [ ] `dump` writes only the filtered dump, with each kept line rebuilt from its matched parts. No other app's name, device name or address reaches the file or the terminal. Every unknown line is dropped and counted, and every SDK 35 mute that fails on the full dump also fails after the filter.
 - [ ] Every phone step uses `adb -t` with an id `pick` read in the same run when `adb devices -l` lists only the one authorised USB phone, after checking its model and SDK against typed values. After each written replug, one `pick --compare` also checks the same install and no restart against values recorded after the install; any mismatch, a second device or `unauthorized` stops the run. No adb over Wi-Fi. The serial is in no file, no printed line and no reason. `adb -d` appears nowhere.
 - [ ] Every `qn_adb` command in section 3 of `trial.md` is on the allowlist. One table lists every setting, set and restored by the Owner by hand.
@@ -113,7 +113,7 @@ Scope cuts:
   - `pick`, `dump`, `sample --transport`;
   - the `events_dropped` fix;
   - the trace report in `inspect`.
-- Cases: every new rule, the two rewritten old cases, the filter and transport cases, checks of `trial.md` itself, and a stricter runner.
+- Cases: every new rule, the five rewritten old cases, the filter and transport cases, checks of `trial.md` itself, and a stricter runner.
 - `trial.md`: `qn_adb` by transport id; the allowlist; the settings table; the statements; the volume read and compare; the alarm check; spot listening; the first phone run; the fades sentence; what Hardening reads at SDK 35, with its sources.
 - `.dev/project.md`: `probe/trial/` and the probe-only reader-cases command.
 
@@ -133,7 +133,7 @@ Contract rev 4 of `probe-audio-service` did not list one change of the reader. C
 | Area | Impact |
 |------|--------|
 | `probe/trial/trial_read.py` (moved) | Android 15 forms, filter, transport id, no "n/a", Heard, hand-mute evidence, leftovers |
-| `probe/trial/trial_read_test.py` (moved) | Two old cases rewritten; new cases; a stricter runner |
+| `probe/trial/trial_read_test.py` (moved) | Five old cases rewritten; new cases; a stricter runner |
 | `probe/trial/trial.md` (moved) | Phone steps, allowlist, settings table, first phone run, statements |
 | `.dev/changes/probe-audio-service/*.md`, `specs/probe-audio/spec.md` | Links point to `probe/trial/` |
 | `.dev/project.md` | Key Directories and the reader-cases command |

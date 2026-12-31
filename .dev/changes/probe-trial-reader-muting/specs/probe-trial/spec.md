@@ -96,9 +96,11 @@ At SDK 36, below SDK 35, and without a device record, Hardening SHALL read Can't
 - THEN Hardening reads Can't check yet, and no row value contains "n/a"
 
 ### Requirement: Android 17 behaviour is unchanged
-At SDK 37 and above the system SHALL keep every rule of contract rev 4 of `probe-audio-service`, except the stricter Window rule for an unreadable `events_dropped` below, and SHALL read raw dumps as it does today. The old cases SHALL stay unchanged, except two, which are rewritten because they assert the "n/a" rule:
+At SDK 37 and above the system SHALL keep every rule of contract rev 4 of `probe-audio-service`, except the stricter Window rule for an unreadable `events_dropped` below, and SHALL read raw dumps as it does today. The old cases SHALL stay unchanged, except five. Two are rewritten because they assert the "n/a" rule:
 - `test_good_run_below_sdk_37_reads_na_without_dumpsys` becomes `test_good_run_at_sdk_36_cannot_pass_hardening`;
 - `test_sdk_28_survival_cannot_pass` is rewritten in place.
+
+Three are rewritten in place because `sample --target device`, `adb -d` and the reader's old `adb` function are gone (contract rev 3): `test_sample_writes_its_file`, `test_failed_sample_leaves_no_file` and `test_sample_refuses_an_existing_out_before_any_adb_call` run `sample --transport 7` through their shared helper, with `adb_run` replaced by a stub, and the first asserts `-t 7` where it asserted `-d`. Every other assertion of the three stays.
 
 #### Scenario: The old cases still pass
 - WHEN the case runner runs the moved test file
@@ -231,7 +233,7 @@ The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`y
 ### Requirement: A short first phone run
 `trial.md` SHALL replace the tool check of 3.1b with a first phone run of about 5 minutes of sound. It SHALL state what the run proves, its exact duration, its volume and what the Owner does, including a hand mute: the volume keys down to 0 for about 10 s and back. `inspect` SHALL print a trace report, run once on the dump after the locked span and once on the dump after the hand mute. Each report line SHALL start with `trace:`, and SHALL hold fixed words and numbers only:
 - the dump form;
-- the headings found or missing;
+- each required heading found, or `headings not read` for a dump of form unknown, whose filtered file holds no heading;
 - the run's players and their mute words;
 - the run's mute events by source word;
 - whether the run is in the banned, call/ring, faded-out or awaiting lists;

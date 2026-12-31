@@ -19,7 +19,7 @@ At SDK 35 the reader judges Hardening from two filtered Android 15 dumps, in the
 | File | Modifications | Phase |
 |------|---------------|-------|
 | `probe/trial/trial_read.py` | The Android 15 forms at SDK 35; no "n/a"; `pick`, `dump`, `sample --transport`; Heard during the hour; `--hand-mute-seen`; the trace report; `events_dropped` | 2 to 4 |
-| `probe/trial/trial_read_test.py` | Two old cases rewritten; new cases; the runner | 1 to 5 |
+| `probe/trial/trial_read_test.py` | Five old cases rewritten; new cases; the runner | 1 to 5 |
 | `probe/trial/trial.md` | Sections 3, 4 and 5 as below; the link to `criteria.json` (old line 102) | 5 |
 | `.dev/changes/probe-audio-service/{proposal,blueprint,tasks,design}.md`, `specs/probe-audio/spec.md` | Links and `$READER` paths point to `probe/trial/` | 1 |
 | `.dev/project.md` | `probe/trial/` row; `python3 -I probe/trial/trial_read_test.py` as a probe-only command | 1 |
@@ -66,7 +66,7 @@ The first lines are:
 3. `form: early`, `form: late`, `form: android15` or `form: unknown`.
 4. One `dropped:` line per section (below).
 
-Then come the read sections, in the dump's order. Each section ends with one blank line, and blank lines are not counted as dropped. Every kept line is matched in full and rebuilt from its matched parts; no text is copied.
+Then come the read sections, in a fixed order: hardening, players, faded out, call/ring, banned, awaiting, activity. Each section ends with one blank line, and blank lines are not counted as dropped. Every kept line is matched in full and rebuilt from its matched parts; no text is copied.
 
 **The form.** The dump is in an Android 15 form when these headings each appear exactly once, in this order:
 1. `Events log: Hardening enforcement`;
@@ -251,7 +251,7 @@ Its steps:
 - **What it collects:** the export, the two samples, the two crash files, and the three filtered dumps. Then `inspect` twice: with the dump after the locked span, and with the hand-mute dump as `--dumpsys-audio`.
 - **The trace report** of each `inspect`, one `trace:` line per item, fixed words and numbers only:
   - `trace: form early|late|android15|unknown`;
-  - `trace: heading <name> found|missing`, per required heading;
+  - `trace: heading <name> found`, per required heading, or `trace: headings not read` for a dump of form unknown, whose filtered file holds no heading;
   - `trace: run player piid <n> state <w> muted <words>`;
   - `trace: run mute event source <word> <count>`;
   - `trace: run in banned|call/ring|faded out|awaiting yes|no`;
@@ -290,7 +290,7 @@ All in `probe/trial/trial_read_test.py`, in memory or in temporary folders. The 
 - **Fail at SDK 35:** in the early form, the run's `mutedState:streamVolume` and `mutedState:appOps`, `source:appOps`, `source:streamVolume` followed by `source:none`, `call: muting`, the run uid banned, a refused start, a run piid in call/ring, faded-out or awaiting, `fading out` of a run piid, an unknown mute word; in the late form, `mutedState:opPlayAudio`. The `streamVolume` fixture shows only the `mutedState` (no event line), and the `source:streamVolume` then `source:none` fixture shows only the events (`mutedState:none`), so that ignoring either one alone (m2, m3) is caught.
 - **Can't check yet:** each SDK 35 case of the spec, including one dump missing (before, after), swapped files, the run's `new player` line pushed out, an early dump taken too early, an `unread` player line, a dropped run line about a mute, and no or `no` `--hand-mute-seen`; SDK 36, 34, 29 and 24, and no device record.
 - **Pass at SDK 35:** an unmuted early pair with `--hand-mute-seen yes`, with the before dump that has no player line; the same with the real d0 and its two players; the same with one hardening line of the run's uid in both dumps (m26); then the late form.
-- **SDK 37:** the old cases unchanged; a run piid in the call/ring list at SDK 37 reads what it read before.
+- **SDK 37:** the old cases unchanged, except the five named in the spec; a run piid in the call/ring list at SDK 37 reads what it read before.
 - **Filter:** planted names on every kind of kept and dropped line; an unknown line dropped and counted; every SDK 35 Fail fixture also fails after `dump`; `dump` writes only `--out`, refuses an existing one, writes nothing when the stub fails.
 - **Transport:** each `pick` refusal; `--record` then `--compare` with the same install and no restart prints the id; another install time, a missing probe, another boot count and an uptime that did not grow each exit 3 with no id, each in its own case; a planted serial in the listing, the stub's error text and the raised exception, in no file and no printed line; every stub call is `devices -l` or starts with `-t`.
 - **Heard:** `no` at 35 and 37, with the samples playing and not playing; missing at 35 and 37; a bad value.
@@ -308,7 +308,7 @@ By hand, on the phone only: the first phone run.
 **Completion Criteria**: the 162 cases pass from `probe/trial/`; the link check passes.
 
 ### Phase 2: Hardening at SDK 35
-- [ ] 2.1 Format 1 read by a new `FilteredDump`; the SDK 35 rules; Can't check yet for 36, below 35 and no record; the two old cases rewritten
+- [ ] 2.1 Format 1 read by a new `FilteredDump`; the SDK 35 rules; Can't check yet for 36, below 35 and no record; the two old cases rewritten (and, in 3.2, the three `sample` cases)
 - [ ] 2.2 `--hand-mute-seen`; Heard during the hour
 
 ### Phase 3: Filter and transport
