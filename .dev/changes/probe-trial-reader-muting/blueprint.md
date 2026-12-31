@@ -29,13 +29,21 @@ Not changed here: `.dev/changes/probe-audio-service/criteria.json`, which stays 
 ## Data Model and Interface Changes
 
 ### Reader command line
-- **`pick --model <model> --sdk <n>`**:
+- **`pick --model <model> --sdk <n> [--compare <start file>]`**:
   1. Runs `adb devices -l` and keeps the output in memory.
-  2. Requires exactly one line that has a `usb:` field, state `device`, a `transport_id:<n>`, and a first word that does not start with `emulator-`. Otherwise it exits 3.
+  2. Requires the list to hold exactly one entry, and that entry to have a `usb:` field, state `device`, a `transport_id:<n>`, and a first word that does not start with `emulator-`. A second entry of any kind (an emulator, a Wi-Fi or mDNS entry) or an `unauthorized` entry exits 3.
   3. Runs `adb -t <n> shell getprop ro.product.model` and `adb -t <n> shell getprop ro.build.version.sdk`, and compares them with `--model` and `--sdk`. Otherwise it exits 3.
-  4. Prints `<n>` and nothing else.
+  4. With `--compare`: reads the start values again (below) and compares them with the file. The probe must be installed with the recorded `lastUpdateTime`, `boot_count` must be the recorded one, and the phone's uptime must have grown by the Mac's monotonic elapsed time within 5 s. Otherwise it exits 3.
+  5. Prints `<n>` and nothing else.
+- **`pick --model <model> --sdk <n> --transport <n> --record <start file>`**, run once right after the install. It lists no devices: it uses the id given, checks the model and SDK, reads the start values and writes them with mode `x`, then prints the same id. The start values are:
+  - the probe's `lastUpdateTime=` from `adb -t <n> shell dumpsys package <probe package>`;
+  - `adb -t <n> shell settings get global boot_count`;
+  - the first number of `adb -t <n> shell cat /proc/uptime`;
+  - the Mac's `CLOCK_MONOTONIC_RAW`, read around the uptime call.
 
-  A reason names the step and the kind of error only (`no authorised USB phone`, `more than one USB phone`, `model differs`, `SDK differs`, `adb failed`). It never holds the serial, the model read, or the text of an exception.
+  All three phone commands are on the allowlist. The file holds no serial, no model and nothing of another app.
+
+  A reason of `pick` names the step and the kind of error only (`no authorised USB phone`, `more than one device`, `unauthorised`, `model differs`, `SDK differs`, `probe missing`, `another install`, `phone restarted`, `adb failed`). It never holds the serial, the model read, or the text of an exception. `pick` never retries.
 - **`dump --transport <n> --out <file> [--pid <pid of sample A>]`**:
   1. Refuses an `--out` that exists, before any adb call.
   2. Runs `adb -t <n> shell date '+%Y-%m-%d %H:%M:%S'`, then `adb -t <n> shell dumpsys audio`. Both stay in memory, decoded as UTF-8 with replacement.
@@ -55,7 +63,7 @@ Not changed here: `.dev/changes/probe-audio-service/criteria.json`, which stays 
 The first lines are:
 1. `QN filtered dumpsys audio 1`.
 2. `phone time: <YYYY-MM-DD HH:MM:SS>`, from the `date` call just before the dump.
-3. `form: early`, `form: late` or `form: unknown`.
+3. `form: early`, `form: late`, `form: android15` or `form: unknown`.
 4. One `dropped:` line per section (below).
 
 Then come the read sections, in the dump's order. Each section ends with one blank line, and blank lines are not counted as dropped. Every kept line is matched in full and rebuilt from its matched parts; no text is copied.
@@ -67,7 +75,9 @@ Then come the read sections, in the dump's order. Each section ends with one bla
 4. `Events log: playback activity as reported through PlayerBase`;
 5. `  allowed capture policies:`, the one end marker.
 
-`  faded out players piids:`, `  muted player piids due to call/ring:` and `  muted players (piids) awaiting device connection:` are read where they are, between `players:` and the activity log. `Audio routes:` and `Absolute volume devices…` are not required. The form is `early` when the run player line has `deviceId:` and `late` when it has `deviceIds:`. Anything else (a dump with a `## Hardening enforcement` heading, any other order, a second copy of a heading, no end marker, a cut or timed-out dump) is `form: unknown`, and only lines 1 to 3 are written.
+`  faded out players piids:`, `  muted player piids due to call/ring:` and `  muted players (piids) awaiting device connection:` are read where they are, between `players:` and the activity log. `Audio routes:` and `Absolute volume devices…` are not required. A read section is its heading line and the lines after it up to the first blank line.
+
+These five headings alone make an Android 15 dump. Early or late is read from any player line, of any process: `early` when one has `deviceId:`, `late` when one has `deviceIds:`. A dump with no player line is `form: android15`. The form word is information for the trace report and decides no row, so a dump before the install with no player line pairs with any dump after the run. Anything else (a dump with a `## Hardening enforcement` heading, any other order, a second copy of a heading, no end marker, a cut or timed-out dump) is `form: unknown`, and only lines 1 to 3 are written.
 
 **Kept lines.**
 
@@ -82,15 +92,15 @@ Then come the read sections, in the dump's order. Each section ends with one bla
 | Activity log | `<time> new player piid:<n> uid/pid:<uid>/<pid> …` (with or without `package:`) | `<time> new player piid:<n> uid/pid:<uid>/<pid>` |
 | Activity log | `<time> player piid:<n> event:muted updated source:<words>` | the same, with an unknown word written as `(unknown)` |
 | Activity log | `call: muting piid:<n> uid:<uid>`, `call: unmuting piid:<n>`, `not starting piid:<n>, is banned`, `banning uid:<n>`, `unbanning uid:<n>`, `releasing player piid:<n>, uid:<uid>`, `fading out player piid:<n> uid/pid:<uid>/<pid> …` | rebuilt from the time and the numbers |
-| Activity log | `<time> player piid:<run piid> event:<word>` of a run player, from the fixed event list | the same |
+| Activity log | `<time> player piid:<run piid> event:<e>` of a run player, where `<e>` is `started`, `paused`, `stopped`, `idle`, `released` or `device updated deviceId:<n>` | the same |
 
 The early mute words are `master streamVolume streamMute appOps clientVolume volumeShaper` (`android-15.0.0_r1 AudioPlaybackConfiguration.java:840-861`). The late words add `opPlayAudio portVolume opControlAudio` in place of `appOps` (`android-15.0.0_r36 AudioPlaybackConfiguration.java:912-940`). The event source words are the same lists with `masterMute`, plus `none` (`PlaybackActivityMonitor.java`, cited in [analysis](analysis.md)).
 
 **Dropped lines.** Every other line of a read section is dropped. Each section has one count line: `dropped: <section> <n> of the run <k> about a mute <m>`, where:
-- *of the run* means the line holds the run's pid, uid or a run piid as a whole number;
-- *about a mute* means it also holds `mut`, `ban` or `fad`.
+- *of the run* means the line holds the run's pid, uid or a run piid as a whole number after its leading log time (on qn-probe-35 a log time ends in `:103`, the run's piid);
+- *about a mute* means it also holds `mut`, `ban` or `fad`, in any case.
 
-A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections are counted in one total. Nothing of a dropped line is written.
+The run's numbers come from `--pid` and the lines that hold it. The dump before the install is taken without `--pid`, so its counts of the run are 0. A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections (the port map, `playback listeners:`, the other event logs) are counted in one total and decide no row. Nothing of a dropped line is written.
 
 ### Hardening rules
 - **By SDK**, from the export's `device` record:
@@ -107,13 +117,17 @@ A `players:` line or a list line whose piid or u/pid cannot be read is counted a
   - `fading out player piid:` of a run piid.
 - **SDK 35, Can't check yet:**
   - either dump missing, not format 1, or `form: unknown`;
-  - the forms of the two dumps differ;
-  - no run player under `players:`;
-  - `phone time` missing or unreadable, or the dump after the run taken before W1 − 2 s by the same time rule as today, with `phone time` in place of `Current time`;
-  - an `unread` count above 0 in `players:` or in a list;
-  - a dropped line of the run about a mute;
-  - a hardening line with the run's uid;
+  - the two files the same;
+  - no run player under `players:` of the dump after the run;
+  - the dump before the install shows the run's pid (swapped files);
+  - the activity log of the dump after the run no longer holds the `new player` line of a listed run player;
+  - `phone time` of the dump after the run missing or unreadable, or that dump taken before W1 − 2 s by the same time rule as today, with `phone time` in place of `Current time`;
+  - in the dump after the run, an `unread` count above 0 in `players:` or in a list;
+  - in the dump after the run, a dropped line of the run about a mute;
+  - a hardening line of the run's uid in the dump after the run that the dump before the install does not hold;
   - `--hand-mute-seen` missing or `no`.
+
+  The dump before the install decides no Fail and no wait except the swapped-files check: its `unread` and dropped counts are information only.
 - **SDK 35, Pass:** none of the above.
 - **SDK 37:** the old rules. The three lists, the `fading out` line and `--hand-mute-seen` are not read.
 
@@ -141,8 +155,20 @@ qn_adb() { [ -n "$QN_T" ] || { echo "stop: no phone picked" >&2; return 1; }; ad
 ```
 
 - `pick` runs right before the first install, uninstall or run command.
-- A step whose command fails because the connection is lost stops. Nobody looks for another device.
-- The id changes at a replug. The guide runs `pick` again at exactly one written place, after the replug of 3.8 (and of the first phone run), with the same checks. No other step reads a new id.
+- Right after the install (3.3, and the install of the first phone run): `QN_T=$(python3 -I "$READER" pick --model "$QN_MODEL" --sdk "$QN_SDK" --transport "$QN_T" --record "$D/pick-start.json")`.
+- A step whose command fails because the connection is lost stops the run. Nobody retries or looks for another device.
+- The id changes at a replug. The guide holds exactly one new `pick --compare "$D/pick-start.json"` for each replug it writes: 3.8, and the replug of the first phone run. No other step reads a new id.
+- The replug steps, in this order (accepted by the lead on 2026-12-31):
+  1. Plug the cable in without waking the screen.
+  2. Wait 5 s, so that the probe logs the replug as W1.
+  3. The Owner wakes and unlocks the phone without touching the probe screen, and confirms that the cable is in and the phone is unlocked.
+  4. `pick --compare`.
+  5. Sample B.
+  6. Listen.
+  7. The dump.
+
+  The window ends at W1, the first screen-on or replug after W0, and the reader counts window samples only up to W1, so the unlock after step 2 changes no row. Only a wake before the cable is in would move W1 to the screen-on, which shortens the window by those seconds. The 3.1 unplug check no longer asks whether adb answers while the phone is locked.
+- adb over Wi-Fi is not used: Wireless debugging stays off, and a Wi-Fi entry in `adb devices -l` stops `pick`.
 - The guide never prints or saves `adb devices` output. It has no `adb -d`.
 - The emulator steps keep `adb -e`. In section 5 the row "`adb -d` → `adb -e`" becomes "`qn_adb` → `adb -e`".
 
@@ -203,9 +229,9 @@ Below the table:
 
 Its steps:
 - **Duration:** about 5 minutes of sound:
-  1. Play; 30 s to sample A.
+  1. Install, `pick --record`; Play; 30 s to sample A.
   2. Unplug, wait 5 s, press power; 180 s locked and unplugged.
-  3. Replug, `pick` again, wait 5 s, sample B, the dump after.
+  3. The replug steps 1 to 7 above: replug, wait 5 s, unlock and confirm, `pick --compare`, sample B, listen, the dump after.
   4. The Owner unlocks, presses volume down to 0, holds 10 s, and back up to the agreed level; wait 10 s; the hand-mute dump.
   5. Stop; uninstall.
 - **Volume:** the agreed level, read with `--get` before Play and after the hand mute.
@@ -221,7 +247,7 @@ Its steps:
   Airplane mode and the rest of the table are not needed for this run.
 - **What it collects:** the export, the two samples, the two crash files, and the three filtered dumps. Then `inspect` twice: with the dump after the locked span, and with the hand-mute dump as `--dumpsys-audio`.
 - **The trace report** of each `inspect`, one `trace:` line per item, fixed words and numbers only:
-  - `trace: form early|late|unknown`;
+  - `trace: form early|late|android15|unknown`;
   - `trace: heading <name> found|missing`, per required heading;
   - `trace: run player piid <n> state <w> muted <words>`;
   - `trace: run mute event source <word> <count>`;
@@ -234,12 +260,14 @@ Its steps:
 - **What it decides:** `--hand-mute-seen yes` for the hour only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. If the form is unknown, or a count of the run is above 0, the dev reads the counts, and a later change adds the real form.
 
 ## Errors and Edge Cases
-- No USB phone, two, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
+- No entry, two entries of any kind, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
 - The wrong model or SDK: `pick` exits 3, and the guide's next step does not run.
+- After the replug, another `lastUpdateTime`, no probe, another `boot_count`, or an uptime that did not grow with the Mac's time: `pick --compare` exits 3, prints no id, and the run stops.
 - adb fails in `sample` or `dump`: exit 3, no file, no `adb devices` call, no serial.
 - A dump that is cut, timed out, or of another form: `form: unknown`; Hardening and the trace report read it as such.
 - One UI prints extra lines inside a read section: dropped and counted; they block only as `unread` or as a run line about a mute.
-- A run whose `new player` line was pushed out: the run player line with `--pid` still ties the run.
+- A run whose `new player` line was pushed out: the run player line with `--pid` still ties the run, and Hardening reads Can't check yet, since events of the run may have been pushed out with it.
+- A dump before the install with no player line: `form: android15`, which pairs with a dump after the run of either form.
 - A byte that is not UTF-8: replaced; the line is then dropped if it no longer matches.
 
 ## Testing
@@ -247,15 +275,17 @@ Its steps:
 All in `probe/trial/trial_read_test.py`, in memory or in temporary folders. The cases replace `adb_run` with a stub; no case runs adb, Gradle or an emulator.
 
 - **Fixtures.**
-  - Early form: the qn-probe-35 dumps, reduced to the probe's lines, the required headings, the end marker and a few other-app lines with their names replaced. They are the main Pass and Fail fixtures.
+  - Early form: the qn-probe-35 dumps, reduced to the probe's lines, the required headings, the end marker and a few other-app lines with their names replaced. They are the main Pass and Fail fixtures. They keep the line `12-31 09:26:44:103 …` outside the read sections and the port map line `portId: 15 piid: 103`, both of which hold a run number.
+  - The dump before the install: reduced from the real d0 with no player line at all (the main one), and as is, with its two player lines of other processes.
+  - The phone time of the d1b fixture is `2026-12-31 09:35:25`, one second before the dump's own `dump time: 9:35:26 AM`, since the capture ran no `date` call.
   - Late form: synthetic, built from `android-15.0.0_r36`, marked in the file as built from source.
   - Neither is a phone result.
 - **Fail at SDK 35:** in the early form, the run's `mutedState:streamVolume` and `mutedState:appOps`, `source:appOps`, `source:streamVolume` followed by `source:none`, `call: muting`, the run uid banned, a refused start, a run piid in call/ring, faded-out or awaiting, `fading out` of a run piid, an unknown mute word; in the late form, `mutedState:opPlayAudio`.
-- **Can't check yet:** each SDK 35 case of the spec, including one dump missing (before, after), an early dump taken too early, an `unread` player line, a dropped run line about a mute, and no or `no` `--hand-mute-seen`; SDK 36, 34, 29 and 24, and no device record.
-- **Pass at SDK 35:** an unmuted early pair with `--hand-mute-seen yes`, then the same in the late form.
+- **Can't check yet:** each SDK 35 case of the spec, including one dump missing (before, after), swapped files, the run's `new player` line pushed out, an early dump taken too early, an `unread` player line, a dropped run line about a mute, and no or `no` `--hand-mute-seen`; SDK 36, 34, 29 and 24, and no device record.
+- **Pass at SDK 35:** an unmuted early pair with `--hand-mute-seen yes`, with the before dump that has no player line; the same with the real d0 and its two players; then the late form.
 - **SDK 37:** the old cases unchanged; a run piid in the call/ring list at SDK 37 reads what it read before.
 - **Filter:** planted names on every kind of kept and dropped line; an unknown line dropped and counted; every SDK 35 Fail fixture also fails after `dump`; `dump` writes only `--out`, refuses an existing one, writes nothing when the stub fails.
-- **Transport:** each `pick` refusal; a planted serial in the listing, the stub's error text and the raised exception, in no file and no printed line; every stub call is `devices -l` or starts with `-t`.
+- **Transport:** each `pick` refusal; `--record` then `--compare` with the same install and no restart prints the id; another install time, a missing probe and a restart each exit 3 with no id; a planted serial in the listing, the stub's error text and the raised exception, in no file and no printed line; every stub call is `devices -l` or starts with `-t`.
 - **Heard:** `no` at 35 and 37, missing at 35 and 37, a bad value.
 - **trial.md:** the allowlist; the table; the statements; `READER=` names a file that exists; no "n/a" Pass text; no `adb -d`.
 - **Leftovers, trace report, runner:** as the spec says.
@@ -291,7 +321,7 @@ By hand, on the phone only: the first phone run.
 | The Galaxy S21 Ultra prints a third form | `form: unknown` reads Can't check yet; the first phone run reports the form before the hour |
 | A silent mute with no trace on One UI | Stated as unknown; Heard at four moments; a kill or freeze still fails Survival or Continuity |
 | The filter hides a mute | Every Fail fixture also fails after `dump`; a dropped run line about a mute, or an unread player line, reads Can't check yet |
-| The phone is replugged and gets a new id | `pick` again at one written place, with the model and SDK checks |
+| The phone is replugged and gets a new id | One `pick --compare` per written replug, after the Owner confirms the cable and the unlock, with the model, SDK, install time, boot count and uptime checks; any mismatch stops the run |
 | The reporter does not work on this phone | No Pass without `--hand-mute-seen yes` from the first phone run |
 
 ## Open Questions

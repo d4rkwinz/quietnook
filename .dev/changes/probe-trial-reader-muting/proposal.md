@@ -56,11 +56,11 @@ On the Owner's Android 15 phone, a run that Android silenced can read Pass. The 
   - a refused start;
   - a run piid in the call/ring, faded-out or awaiting list;
   - `fading out player` of a run piid.
-- [ ] At SDK 35, a dump in neither form, a missing dump, dumps of two forms, a dump with no run player, a dump without a readable phone time or taken too early, an unread player or list line, a dropped run line about a mute, a hardening line of the run, and a missing or `no` `--hand-mute-seen` each read Can't check yet.
+- [ ] At SDK 35 a dump is an Android 15 dump by its five headings alone; early or late is read from any player line and decides no row, so a before dump with no player line pairs with any after dump. A dump that is not an Android 15 dump, a missing dump, swapped files, a dump with no run player, a run start pushed out of the activity log, a dump without a readable phone time or taken too early, an unread player or list line, a dropped run line about a mute, a hardening line of the run, and a missing or `no` `--hand-mute-seen` each read Can't check yet.
 - [ ] At SDK 35, a complete, unmuted pair of dumps of the right moment, with `--hand-mute-seen yes`, reads Pass, first in the early form, then in the late form.
 - [ ] At SDK 37 and above every old case passes unchanged, except two that assert the "n/a" rule and are rewritten. The three lists are not read there.
 - [ ] `dump` writes only the filtered dump, with each kept line rebuilt from its matched parts. No other app's name, device name or address reaches the file or the terminal. Every unknown line is dropped and counted, and every SDK 35 mute that fails on the full dump also fails after the filter.
-- [ ] Every phone step uses `adb -t` with an id `pick` read in the same run from the one authorised USB phone, after checking its model and SDK against typed values. The serial is in no file, no printed line and no reason. `adb -d` appears nowhere.
+- [ ] Every phone step uses `adb -t` with an id `pick` read in the same run when `adb devices -l` lists only the one authorised USB phone, after checking its model and SDK against typed values. After each written replug, one `pick --compare` also checks the same install and no restart against values recorded after the install; any mismatch, a second device or `unauthorized` stops the run. No adb over Wi-Fi. The serial is in no file, no printed line and no reason. `adb -d` appears nowhere.
 - [ ] Every `qn_adb` command in section 3 of `trial.md` is on the allowlist. One table lists every setting, set and restored by the Owner by hand.
 - [ ] Heard takes two answers for minutes 20 and 40. A `no` reads Fail at every SDK; a missing answer reads Can't check yet below 37 and changes nothing at 37.
 - [ ] `trial.md` states the version condition, what Can't check yet means, what is unknown about Android 15 and Samsung, what the hand mute proves, the volume read and compare, and the alarm check.
@@ -86,6 +86,7 @@ The Owner-facing ones (Q2 to Q5) still need the Owner's confirmation, with date 
 - **Q6:** the call/ring, faded-out and awaiting lists are judged at SDK 35 only. The rules of SDK 37 stay as they are.
 - **Q7:** the first phone run replaces 3.1b.
 - **Q8:** `probe-audio-service` is archived later, in the process PR, not here. That PR also fixes the command path at old `trial.md:91` and removes the old scenario "Below Android 17 a mute is not judged".
+- **Replug pick (Atlas, with the lead):** exactly one new `pick` per replug the guide writes, only after the Owner confirms that the cable is in and the phone is unlocked, with the first pick's checks plus the same install (`lastUpdateTime`) and no restart (`boot_count`, uptime), recorded after the install. Any mismatch, a second device or `unauthorized` stops the run with no retry. The replug order is: plug in without waking the screen, wait 5 s, the Owner unlocks and confirms, `pick --compare`, sample B, listen, the dump. The unlock comes after W1, so it changes no row.
 
 Scope cuts:
 - SDK 35 only below 37.
@@ -148,7 +149,7 @@ Contract rev 4 of `probe-audio-service` did not list one change of the reader. C
 | Samsung may silence the probe with no trace in `dumpsys audio` | Stated in `trial.md` as unknown. Heard at four moments. A kill or freeze still fails Survival or Continuity |
 | The mute reporter does not work on this phone, so `mutedState` stays `none` | No Pass without `--hand-mute-seen yes`, which the hand mute of the first phone run must show |
 | The filter drops a line that showed a mute | Every SDK 35 Fail fixture also fails after `dump`. An unread player line, or a dropped run line about a mute, reads Can't check yet |
-| A replug gives a new transport id | `pick` runs again at exactly one written step, with the model and SDK checks; any other failure stops |
+| A replug gives a new transport id | One `pick --compare` per written replug, after the Owner confirms the cable and the unlock, with the model, SDK, install time, boot count and uptime checks; any mismatch or other failure stops the run |
 | The phone time comes from `date` just before the dump | It can only make the dump look earlier, so the time rule errs to Can't check yet, never to Pass |
 
 ## Decision Rationale (WHY)
@@ -180,4 +181,4 @@ Contract rev 4 of `probe-audio-service` did not list one change of the reader. C
 
 **Alternatives:** `adb -s` with a terminal refusal and a `set -x` ban (f92abbc): dropped as weaker and longer.
 
-**Trade-offs:** A replug gives a new id, so `pick` runs again at one written step after the planned replug.
+**Trade-offs:** A replug gives a new id, so `pick --compare` runs once after each written replug and checks, against values recorded after the install, that it is the same phone, the same install and no restart.

@@ -3,12 +3,14 @@
 ## ADDED Requirements
 
 ### Requirement: Hardening reads the Android 15 traces at SDK 35
-The system SHALL judge Hardening at SDK 35 from the two filtered dumps, before the install and after the run, in either Android 15 form:
+The system SHALL judge Hardening at SDK 35 from the two filtered dumps, before the install and after the run. A dump SHALL be an Android 15 dump when these five headings each appear once, in this order: `Events log: Hardening enforcement`, `players:`, `banned uids:`, `Events log: playback activity as reported through PlayerBase`, and the end marker `allowed capture policies:`. Its player and event lines may be in either Android 15 form:
 - the early form of AOSP `android-15.0.0_r1` to `r14` and `r24`: `deviceId:`, `appOps`, `new player` without `package:`. This is the main form; qn-probe-35 prints it.
 - the late form of `r20` and `r36`: `deviceIds:`, `opPlayAudio`, `portVolume`, `opControlAudio`, `new player` with `package:`.
 
+Early or late SHALL be read from any player line, of any process, and SHALL be information for the trace report only: it decides no row. A dump with no player line, such as a dump before the install, is an Android 15 dump of no known form.
+
 A readable mute trace of the run in the dump after the run SHALL give Fail, before any reason to wait. Pass SHALL need:
-- both dumps complete in an Android 15 form;
+- both dumps Android 15 dumps;
 - the run player listed with `mutedState:none`;
 - no mute trace of the run;
 - the dump after the run of the end of the window, by its phone time;
@@ -32,7 +34,11 @@ A readable mute trace of the run in the dump after the run SHALL give Fail, befo
 - THEN Hardening reads Fail
 
 #### Scenario: An unmuted run in the early form passes
-- WHEN the device record says SDK 35, both filtered dumps are complete in the early form, the dump after the run lists the run player with `mutedState:none` and is of the end of the window by its phone time, no mute trace of the run is in either dump, and `--hand-mute-seen yes` is given
+- WHEN the device record says SDK 35, both filtered dumps are Android 15 dumps, the dump before the install has no player line at all, the dump after the run is in the early form, lists the run player with `mutedState:none` and is of the end of the window by its phone time, no mute trace of the run is in either dump, and `--hand-mute-seen yes` is given
+- THEN Hardening reads Pass
+
+#### Scenario: A before dump with players of other processes changes nothing
+- WHEN the same run is read with the dump before the install reduced from the real qn-probe-35 one, which lists two players of other processes
 - THEN Hardening reads Pass
 
 #### Scenario: An unmuted run in the late form passes
@@ -58,16 +64,18 @@ At SDK 37 and above these lists and lines SHALL NOT be read, so the rules of SDK
 
 ### Requirement: Below SDK 37 nothing reads Pass without the Android 15 evidence
 The system SHALL never print "n/a" for Hardening. At SDK 35 it SHALL read Can't check yet in any of these cases:
-- a dump is missing, empty, or in neither Android 15 form;
-- the two dumps are in different Android 15 forms;
-- the required headings (`Events log: Hardening enforcement`, `players:`, `banned uids:`, `Events log: playback activity as reported through PlayerBase`, end marker `allowed capture policies:`) are not each there once, in that order;
+- a dump is missing, empty, not a filtered file, or not an Android 15 dump (the five headings not each there once, in order);
+- the two dumps are the same;
 - the dump after the run lists no player of the run;
-- a dump has no readable phone time, or was taken before the window ended;
-- a `players:` line could not be read for its piid or u/pid;
-- a line of a list could not be read;
-- a dropped line of the run mentions a mute, a ban or a fade;
-- a hardening line names the run;
+- the dump before the install already shows the run's pid, so the files may be swapped;
+- the activity log of the dump after the run no longer holds the `new player` line of a listed run player;
+- the dump after the run has no readable phone time, or was taken before the window ended;
+- in the dump after the run, a `players:` line or a list line could not be read for its numbers;
+- in a read section of the dump after the run, a dropped line of the run mentions a mute, a ban or a fade;
+- a hardening line of the run's uid is in the dump after the run and not in the dump before the install;
 - `--hand-mute-seen` is missing or `no`.
+
+The dump before the install is taken without the run's pid. Its lines decide no Fail and no wait, except the swapped-files check above.
 
 At SDK 36, below SDK 35, and without a device record, Hardening SHALL read Can't check yet.
 
@@ -98,7 +106,9 @@ The system's `dump` command SHALL run `date` and `dumpsys audio` on the phone, k
 - The run player's line SHALL keep its state and its mute words; an unknown word SHALL be written as `(unknown)`.
 - Each section SHALL be followed by one blank line.
 - Every other line of a read section SHALL be dropped and counted, without its text.
-- A dump in neither Android 15 form SHALL be written as its header and `form: unknown` only.
+- A line is of the run when, after its leading log time, it holds the run's pid, uid or a run piid as a whole number. Whether it is about a mute is read without regard to case (`mut`, `ban`, `fad`).
+- Lines outside the read sections SHALL only be counted in one total, and SHALL never decide a row.
+- A dump that is not an Android 15 dump SHALL be written as its header and `form: unknown` only. A dump with no player line SHALL be written with `form: android15`.
 - No other app's name, device name or address SHALL reach the file or the terminal.
 
 #### Scenario: No other app's name leaks
@@ -118,27 +128,43 @@ The system's `dump` command SHALL run `date` and `dumpsys audio` on the phone, k
 - THEN no file but `--out` is written, none when it fails, and an existing file is left unchanged
 
 ### Requirement: The phone is reached by one transport id
-The system SHALL reach the phone, in every phone step of `trial.md` and in the reader's `pick`, `sample` and `dump`, only with `adb -t <transport id>`. `pick` SHALL take the id in the same run from the `adb devices -l` line of the one USB device. That line SHALL be authorised (`device`), SHALL have a `transport_id:`, and SHALL NOT be an `emulator-*` entry.
+The system SHALL reach the phone, in every phone step of `trial.md` and in the reader's `pick`, `sample` and `dump`, only with `adb -t <transport id>`. `pick` SHALL take the id in the same run from `adb devices -l`, which SHALL list exactly one entry. That entry SHALL have a `usb:` field, the state `device` and a `transport_id:`, and SHALL NOT be an `emulator-*` entry. Any second entry, of any kind, SHALL stop the run. adb over Wi-Fi SHALL NOT be used, and the guide SHALL say so.
 
-Right after taking the id, before the first install, uninstall or run command, `pick` SHALL check the phone's model and SDK against the values typed in at run time; neither `trial.md` nor the reader holds a model code.
+`pick` SHALL check the phone's model and SDK against the values typed in at run time, right before the first install, uninstall or run command; neither `trial.md` nor the reader holds a model code.
 
-When a command fails because the connection is lost, the step SHALL stop and nothing SHALL look for another device. The only new id of a run SHALL be read by the written `pick` step after the planned replug, with the same checks. The serial SHALL never reach a file, a terminal or a reason. `adb -d` SHALL appear nowhere in `trial.md` or the reader. The emulator commands SHALL stay as they are.
+Right after the install, `pick --record` SHALL use the id already picked, without listing devices, check the model and SDK again, and write the start values to a new file: the probe's `lastUpdateTime` from `dumpsys package` of the probe only, `boot_count` from `settings get global`, the phone's uptime from `/proc/uptime`, and the Mac's monotonic time. The file SHALL hold no serial, no model and no other app.
+
+The guide SHALL hold exactly one new `pick` for each replug it writes (3.8, and the replug of the first phone run). It SHALL run only after the Owner confirms that the cable is in and the phone is unlocked. That `pick --compare` SHALL make the checks of the first `pick`, and SHALL then check that it is the same phone and the same trial: the probe is installed with the recorded `lastUpdateTime`, `boot_count` is the recorded one, and the uptime has grown by the Mac's elapsed time within 5 s. Only when every check holds SHALL it print the new id.
+
+Any mismatch, a second entry or an `unauthorized` entry SHALL stop the run, with no retry. Every other lost connection SHALL stop the run, and nothing SHALL look for another device. The serial SHALL never reach a file, a terminal or a reason. `adb -d` SHALL appear nowhere in `trial.md` or the reader. The emulator commands SHALL stay as they are.
 
 #### Scenario: Not exactly one authorised USB phone
-- WHEN `adb devices -l` lists no USB device, two, one that is unauthorised or offline, one without `transport_id:`, or only an `emulator-*` entry
-- THEN `pick` exits 3 with a reason that holds no serial, and makes no other adb call
+- WHEN `adb devices -l` lists no entry, two entries of any kind (an emulator or a Wi-Fi entry beside the phone included), one that is unauthorised or offline, one without `transport_id:`, or only an `emulator-*` entry
+- THEN `pick` exits 3 with a reason that holds no serial, prints no id, and makes no other adb call
 
 #### Scenario: The wrong phone
 - WHEN the picked phone's model or SDK differs from the typed values
 - THEN `pick` exits 3, prints no id, and the guide's next step does not run
 
+#### Scenario: The same install and no restart after the replug
+- WHEN `pick --compare` finds one USB phone of the typed model and SDK, the probe with the recorded `lastUpdateTime`, the recorded `boot_count`, and an uptime grown by the Mac's elapsed time within 5 s
+- THEN it prints the new id and nothing else
+
+#### Scenario: Another install, no probe or a restart after the replug
+- WHEN `pick --compare` finds another `lastUpdateTime`, no probe installed, another `boot_count`, or an uptime that has not grown by the Mac's elapsed time within 5 s
+- THEN it exits 3 and prints no id
+
 #### Scenario: A lost connection stops the step
-- WHEN an `adb -t` call of `sample` or `dump` fails
+- WHEN an `adb -t` call of `pick`, `sample` or `dump` fails
 - THEN it exits 3 with the step and the kind of error only, writes no file, and calls no `adb devices`
 
 #### Scenario: The serial is never printed or written
 - WHEN a serial is planted in the `adb devices -l` listing, in the stub's error text and in the exception that a failing call raises
 - THEN it is in no file and no printed line of `pick`, `sample`, `dump`, `inspect` or `read`, and every adb call the reader makes for a device is `adb -t <id>` or `adb devices -l`
+
+#### Scenario: The replug steps keep every row
+- WHEN `trial.md` 3.8 and the first phone run's replug are read
+- THEN their order is: plug the cable in without waking the screen; wait 5 s so that the replug is logged as W1; the Owner wakes and unlocks the phone without touching the probe screen and confirms the cable is in and the phone is unlocked; `pick --compare`; sample B; listen; the dump
 
 ### Requirement: No agent changes a phone setting
 Every `qn_adb` command in section 3 of `trial.md`, in a code block or inline, SHALL start with an allowed form:
