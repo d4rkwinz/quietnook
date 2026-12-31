@@ -33,6 +33,7 @@ The product stack is undecided. Nothing is installed for the app. The M0 probe u
 | `.github/pr-naming/` | Vendored PR naming validator (dev-workflow) |
 | `.dev/` | dev-workflow specs, changes and archive |
 | `probe/` | M0 probe only: the JVM signal core (`probe/core`), the Android engine (`probe/engine`), the probe app (`probe/app`) and their Gradle build; not the app |
+| `probe/trial/` | M0 probe only: the trial guide (`trial.md`), the trial reader (`trial_read.py`) and its cases (`trial_read_test.py`); not the app |
 
 ## Architecture
 
@@ -62,7 +63,7 @@ Run `/dev-workflow:init` with "Deep" analysis once application code exists to po
 
 ## Build Commands
 
-There are no app build, format, lint or test commands yet. The change that adds the app adds them here and in the process contract. The only code is the M0 probe (the signal core, the Android engine and the probe app), which has two probe-only commands; the product stack stays undecided. These are the gates that run today:
+There are no app build, format, lint or test commands yet. The change that adds the app adds them here and in the process contract. The only code is the M0 probe (the signal core, the Android engine, the probe app and the trial reader), which has three probe-only commands; the product stack stays undecided. These are the gates that run today:
 
 | Command | Purpose |
 |---------|---------|
@@ -73,6 +74,7 @@ There are no app build, format, lint or test commands yet. The change that adds 
 | `node .github/scripts/check-links.cjs` | Check that every relative Markdown link resolves |
 | `cd probe && ./gradlew :core:test` | Probe-only: run the M0 probe signal core tests on JDK 17. Not an app command; the product stack stays undecided |
 | `cd probe && ./gradlew :engine:testDebugUnitTest :engine:assembleRelease :app:assembleRelease` | Probe-only: run the M0 probe engine's JVM tests and build the engine AAR and the probe APK, on JDK 17 with the Android SDK (platform 37.0, build tools 37.0.0). Not an app command; the product stack stays undecided |
+| `python3 -I probe/trial/trial_read_test.py` | Probe-only: run the M0 probe trial reader cases (standard library Python 3). Not an app command; the product stack stays undecided |
 
 ## Notes
 

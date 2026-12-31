@@ -5,7 +5,7 @@
 Revised 2026-12-30 after the critique of 062fe0e, the lead's decisions, the Owner's decision on publication and the tester's review of the draft criteria.
 
 ## Overview
-Change 2 of the M0 plan puts the change 1 signal core on an Android device. The AAR owns everything both M0 shells will share: render thread, command hand-off, media session service, instruments, log and export. The APK is a bare platform Activity with plain Views: Play, Stop, a status line and one fixed preset. CI builds and checks both and publishes nothing. The tester builds the APK once per head, and the emulator checks, the AVD rehearsal and the Owner's phone use that one file. Details, tables and phases are in [blueprint](blueprint.md); the phone procedure is in [trial](trial.md).
+Change 2 of the M0 plan puts the change 1 signal core on an Android device. The AAR owns everything both M0 shells will share: render thread, command hand-off, media session service, instruments, log and export. The APK is a bare platform Activity with plain Views: Play, Stop, a status line and one fixed preset. CI builds and checks both and publishes nothing. The tester builds the APK once per head, and the emulator checks, the AVD rehearsal and the Owner's phone use that one file. Details, tables and phases are in [blueprint](blueprint.md); the phone procedure is in [trial](../../../probe/trial/trial.md).
 
 ## Components
 

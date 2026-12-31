@@ -60,4 +60,4 @@ Every test file starts with a header comment, in its first 20 lines, saying the 
 - The tester needs an arm64 Mac, JDK 17, the Android SDK (cmdline-tools with `apkanalyzer`, platform 37.0, build tools 37.0.0 with `aapt2` and `apksigner`, emulator and the API 37.0 Google APIs arm64 image) and `ANDROID_HOME` set.
 - Comments are read by the criteria: `probe/engine/build.gradle.kts` may not mention `ignoreFailures`, `excludeTestsMatching`, `isReturnDefaultValues` or `enabled = false` even in a comment; no build file, catalog or lockfile may mention Compose; the `jvmArgs("-XX:-DoEscapeAnalysis", "-XX:TieredStopAtLevel=1")` call stays on one line.
 - Evaluation scratch files go under `.orpus/reports/` (git-ignored) and are removed at the end; the one exception is the APK folder `qn-probe-<head sha>` in the temp folder, which the lead copies to a lasting folder right after the evaluation passes (trial.md, section 1).
-- The acceptance criteria are in [criteria.json](criteria.json); the trial procedure is in [trial.md](trial.md).
+- The acceptance criteria are in [criteria.json](criteria.json); the trial procedure is in [trial.md](../../../probe/trial/trial.md).
