@@ -2928,7 +2928,7 @@ class Cases(unittest.TestCase):
         self.assertIn('clear this attempt\'s folder with `[ -n "$L" ] && rm -rf "$L/first-run"`', p)
         self.assertIn("and start again from step 1: its `pick` sets `QN_T` anew", p)
         p = flat(subsection(sec3, "3.5"))
-        self.assertIn('Then delete the dump file of this run folder (`rm -f "$D"/dumpsys-audio*.txt`', p)
+        self.assertIn('Then delete the dump file of this run folder (`[ -n "$D" ] && rm -f "$D"/dumpsys-audio*.txt`', p)
         p = flat(subsection(sec3, "3.9"))
         for x in ("never because of what Hardening would read", "compare `PID` with the pid printed for sample A in 3.6",
                   "If a retake with the right `PID` still shows `run player none`, take no more", "Take at most two retakes in all.",
@@ -2938,12 +2938,33 @@ class Cases(unittest.TestCase):
                       "and without it nothing runs on the phone. O4 alone does not cover it.", flat(subsection(sec3, "3.1")))
         self.assertNotIn("has not yet agreed", flat(guide()))
         sec4 = guide_part("4")
-        self.assertIn('rm -f "$D"/dumpsys-audio*.txt', code_lines(sec4))
+        self.assertIn('[ -n "$D" ] && rm -f "$D"/dumpsys-audio*.txt', code_lines(sec4))
         p = flat(sec4)
         self.assertIn("*Known limits at SDK 35.*", p)
         self.assertIn("a line after a blank line inside that log is not read", p)
         self.assertIn("in the `u0a<n>` form", p)
-        self.assertIn("a Pass of the hour also rests on the Owner's listening", p)
+        self.assertIn("Three kinds of line can hold a mute of the run", p)
+        self.assertIn("a line of the run in the activity log that holds none of `mut`, `ban` or `fad`", p)
+        self.assertIn("The samples are no second proof", p)
+        self.assertIn("Only the Owner's listening at the start, at about minutes 20 and 40 and at the end (Heard) can show such a mute.", p)
+        self.assertNotIn("rests on the Owner's listening", p)
+        # The review of 101dcb1: the gate that stops the hour, the grep exception and the one rule for every early end.
+        p = flat(subsection(sec3, "3.1b"))
+        self.assertIn("or the `trace: dropped hardening` line has a `run` count above 0, the hour does not start, and the trial ends early", p)
+        self.assertIn("in either report, is a hardening line of the run in a form the reader does not know: it stops us until the reader is fixed.", p)
+        self.assertIn("The dump before the install is the exception: it is never run again on its own", p)
+        self.assertIn("if the stop came during the hand mute, the Owner sets the agreed volume again by hand", p)
+        self.assertIn("and a `grep` that finds no line", p)
+        top = flat(sec3.split("\n### 3.1 Before the day\n")[0])
+        self.assertIn("**A `grep` that finds no line.** A `grep` that finds no line exits 1. In this section that is not a failed command, in 3.1b and in the hour", top)
+        self.assertIn("**Ending early.** One rule holds for every early end, in 3.1b and in the hour", top)
+        for x in ("The Owner presses Stop on the probe's screen.", "The probe is uninstalled: `qn_adb uninstall $PKG`, or from the launcher",
+                  '`[ -n "$L" ] && rm -f "$L/first-run"/dumpsys-audio*.txt` for 3.1b, `[ -n "$D" ] && rm -f "$D"/dumpsys-audio*.txt` for the hour',
+                  "The Owner does 3.10 now", "If the probe did not get as far as Play, the steps that do not apply are skipped"):
+            self.assertIn(x, top)
+        for name in ("3.3", "3.4", "3.5", "3.6", "3.8"):
+            self.assertIn("early (Ending early, at the top of section 3)", flat(subsection(sec3, name)), name)
+        self.assertFalse([x for x in code_lines(guide()) if x.startswith("rm ") and "$D" in x], "an rm of $D without its guard")
 
     def test_trial_md_first_phone_run_section_is_complete(self):
         sec3 = guide_part("3")

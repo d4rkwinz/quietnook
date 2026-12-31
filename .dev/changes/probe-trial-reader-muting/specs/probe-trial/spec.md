@@ -248,10 +248,12 @@ The `trace:` lines, and the `dump:` summary line of a dump of form `unknown`, ar
 `trial.md` SHALL say what the first phone run decides:
 - `--hand-mute-seen yes` is typed only when the hand-mute report shows `run mute seen yes` with source `streamVolume`; otherwise the hour cannot give a pass.
 - The hour starts only after the first phone run's report shows a recognised form, the run's player, the start line of the run's player a few minutes before the dump, and the hand mute as a mute.
+- If the form is unknown, a `mute` or `unread` count is above 0, `trace: run hardening lines new` is above 0, or the `trace: dropped hardening` line has a `run` count above 0, the hour does not start; a dropped hardening line of the run stops the trial until the reader is fixed.
+- Every early end, in the first phone run or in the hour, stops the probe, uninstalls it, deletes the dump files of that run folder and does 3.10 at once.
 
 #### Scenario: The guide says when the hour may start
 - WHEN the first phone run section of `trial.md` is read
-- THEN it holds both rules above, in sentences the case looks for
+- THEN it holds the rules above, in sentences the case looks for
 
 #### Scenario: The trace report quotes nothing and judges nothing
 - WHEN `inspect` runs on the files of the first phone run, with and without the hand-mute dump

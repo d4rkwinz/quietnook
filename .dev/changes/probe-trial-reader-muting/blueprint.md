@@ -122,9 +122,10 @@ The run's numbers come from `--pid` and the lines that hold it. The dump before 
   - the dump before the install shows the run's pid (swapped files);
   - the activity log of the dump after the run no longer holds the `new player` line of a listed run player;
   - `phone time` of the dump after the run missing or unreadable, or that dump taken before W1 − 2 s by the same time rule as today, with `phone time` in place of `Current time`;
-  - in the dump after the run, an `unread` count above 0 in `players:` or in a list;
+  - in the dump after the run, an `unread` count above 0 in `players:`, in a list or in the activity log (one unread line when its section does not end at `allowed capture policies:`);
   - in the dump after the run, a dropped line of the run about a mute;
-  - a hardening line of the run's uid in the dump after the run that the dump before the install does not hold;
+  - in the dump after the run, any dropped hardening line of the run, also when the dump before the install holds the same line;
+  - a refused focus request of the run's uid in the dump after the run that the dump before the install does not hold;
   - `--hand-mute-seen` missing or `no`.
 
   The dump before the install decides no Fail and no wait except the swapped-files check: its `unread` and dropped counts are information only.
@@ -265,7 +266,8 @@ Its steps:
   - Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. Otherwise the hour cannot give a pass.
   - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, the start line of the run's player (`trace: run player start found, dump <n> s after it`, n a few minutes, never below 0 and never hours), and the hand mute as a mute.
 
-  If the form is unknown, a `mute` or `unread` count is above 0, `trace: run hardening lines new` is above 0, or the `dropped hardening` line has a `run` count above 0, the hour does not start: the dev reads the counts, and the reader is fixed first, in a later change. A `run` count above 0 with `mute 0` is normal in the activity log only (port and format updates of the run).
+  If the form is unknown, a `mute` or `unread` count is above 0, `trace: run hardening lines new` is above 0, or the `dropped hardening` line has a `run` count above 0, the hour does not start, and the trial ends early. The dev reads the counts. For an unknown form, a `mute` or `unread` count or a dropped hardening line of the run, the reader is fixed first, in a later change; for a new refused focus request of the run, the dev looks at the probe and the phone. A `run` count above 0 with `mute 0` is normal in the activity log only (port and format updates of the run).
+  - Ending early, one rule for 3.1b and the hour: the Owner presses Stop, the probe is uninstalled, the dump files of that run folder are deleted, and the Owner does 3.10 at once; steps that do not apply before Play are skipped. A `grep` that finds no line is not a failed command.
 
 ## Errors and Edge Cases
 - No entry, two entries of any kind, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
@@ -273,7 +275,7 @@ Its steps:
 - After the replug, another `lastUpdateTime`, no probe, another `boot_count`, or an uptime that did not grow with the Mac's time: `pick --compare` exits 3, prints no id, and the run stops.
 - adb fails in `sample` or `dump`: exit 3, no file, no `adb devices` call, no serial.
 - A dump that is cut, timed out, or of another form: `form: unknown`; Hardening and the trace report read it as such.
-- One UI prints extra lines inside a read section: dropped and counted; they block only as `unread` or as a run line about a mute.
+- One UI prints extra lines inside a read section: dropped and counted; they block only as `unread`, as a run line about a mute, or as any hardening line of the run.
 - A run whose `new player` line was pushed out: the run player line with `--pid` still ties the run, and Hardening reads Can't check yet, since events of the run may have been pushed out with it.
 - A dump before the install with no player line: `form: android15`, which pairs with a dump after the run of either form.
 - A byte that is not UTF-8: replaced; the line is then dropped if it no longer matches.
