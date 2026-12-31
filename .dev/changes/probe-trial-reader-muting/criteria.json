@@ -1,0 +1,89 @@
+{
+  "criteria": [
+    {
+      "id": "reader-cases-all-pass",
+      "text": "Repository, where checked: under python3 -I the reader's cases exit 0 and print TRIAL READER CASES OK n with n at least 209 (the 162 cases of probe-audio-service rev 4, all kept, plus the 47 named below); the runner fails when any case is skipped. Run from the repository root; no adb, Gradle or emulator.",
+      "verify": {"kind": "command", "run": "test -f probe/trial/trial_read.py && test -f probe/trial/trial_read_test.py && out=$(python3 -I probe/trial/trial_read_test.py) && n=$(printf '%s\\n' \"$out\" | grep -E '^TRIAL READER CASES OK [0-9]+$' | head -n 1 | cut -d' ' -f5) && [ \"${n:-0}\" -ge 209 ] && echo \"TRIAL READER CASES OK AT LEAST 209\"", "expect": {"contains": "TRIAL READER CASES OK AT LEAST 209"}}
+    },
+    {
+      "id": "sdk35-muted-run-fails",
+      "text": "Repository, where checked: at SDK 35 a readable mute trace of the run in the filtered dump after the run reads Hardening Fail and RUN Fail: the run player's mutedState other than none, a mute event of a run player with a source other than none, call: muting of a run player, the run uid in banned uids:, a refused start of a run player, a new Focus request DENIED line of the run uid, a run piid in muted player piids due to call/ring:, the run uid in faded out players piids:; and at SDK 36 a new AudioHardening background playback muted line of the run. Each case asserts the Hardening row and the RUN line.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_sdk35_run_player_muted_state_fails test_sdk35_mute_event_of_run_player_fails test_sdk35_call_muting_of_run_player_fails test_sdk35_banned_run_uid_fails test_sdk35_refused_start_of_run_player_fails test_sdk35_focus_denied_of_run_uid_fails test_sdk35_run_piid_in_call_ring_list_fails test_sdk35_run_uid_in_faded_out_list_fails test_sdk36_background_playback_muted_line_fails", "expect": {"contains": "TRIAL READER NAMED CASES OK 9"}}
+    },
+    {
+      "id": "sdk35-no-trace-cannot-pass",
+      "text": "Repository, where checked: at SDK 35 Hardening reads Can't check yet, never Pass or n/a, when a dump is in neither known form, has its headings out of order, lists no run player, has no readable phone time, is missing, or has a dropped players: line or a dropped run line about a mute; at SDK 34 it reads Can't check yet; for every SDK from 24 to 36 with no dump, the Hardening value never contains n/a and never reads Pass.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_sdk35_unknown_form_cannot_pass test_sdk35_headings_out_of_order_cannot_pass test_sdk35_no_run_player_cannot_pass test_sdk35_without_phone_time_cannot_pass test_sdk35_without_dumps_cannot_pass test_sdk35_dropped_players_line_cannot_pass test_sdk35_dropped_run_line_about_a_mute_cannot_pass test_sdk34_cannot_pass test_no_sdk_reads_na", "expect": {"contains": "TRIAL READER NAMED CASES OK 9"}}
+    },
+    {
+      "id": "sdk35-unmuted-run-passes",
+      "text": "Repository, where checked: a complete, unmuted pair of filtered dumps in the Android 15 form (SDK 35) and in the Android 16 form (SDK 36), of the end of the window, reads Hardening Pass, so a reader that always says Can't check yet fails this criterion.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_sdk35_unmuted_run_passes test_sdk36_unmuted_run_passes", "expect": {"contains": "TRIAL READER NAMED CASES OK 2"}}
+    },
+    {
+      "id": "sdk37-unchanged-on-real-dumps",
+      "text": "Repository, where checked: at SDK 37 the real qn-probe-37 dump pairs held by the cases (normal play Pass, live mute without a hardening line Fail, hardening line at force-stop Fail, dump after Stop Can't check yet) give the same Window, Hardening and RUN results read raw and after the filter, equal to those of rev 4; every existing Hardening case gives the same rows raw and filtered.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_real_dumps_read_the_same_raw_and_filtered test_hardening_cases_read_the_same_raw_and_filtered test_real_normal_play_passes test_real_live_mute_without_a_hardening_line_fails test_real_hardening_line_at_force_stop_fails test_real_dump_after_stop_cannot_pass", "expect": {"contains": "TRIAL READER NAMED CASES OK 6"}}
+    },
+    {
+      "id": "filter-leaks-no-other-app",
+      "text": "Repository, where checked: with com.example.private.healthapp, ZaloChat, Jane's AirPods and 00:11:22:33:44:55 planted on every line kind of the real d1 to d4 and of the Android 15 and 16 fixtures, in known and unknown forms, none of them is in the filtered file, in the dump summary, or in what read or inspect prints.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_filter_keeps_no_other_app_name test_dump_summary_and_outputs_name_no_other_app", "expect": {"contains": "TRIAL READER NAMED CASES OK 2"}}
+    },
+    {
+      "id": "filter-keeps-mutes-and-fails-closed",
+      "text": "Repository, where checked: every dump pair that reads Hardening Fail raw also reads Fail after the filter; a line in a form the filter does not know is dropped and counted without its text; dump, with adb replaced by a stub, writes only its --out file, refuses an --out that exists before any adb call, and leaves no file when adb fails.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_filter_keeps_every_mute_trace test_filter_drops_and_counts_an_unknown_form test_dump_writes_only_the_filtered_file test_dump_refuses_an_existing_out test_dump_leaves_no_file_when_adb_fails", "expect": {"contains": "TRIAL READER NAMED CASES OK 5"}}
+    },
+    {
+      "id": "one-usb-phone-serial-never-written",
+      "text": "Repository, where checked: with adb replaced by a stub, usb-serial, sample and dump go on only with exactly one authorised USB device (zero, two, one unauthorised, one offline each exit 3 with no further adb call and no file; an emulator or TCP entry beside one phone is allowed); usb-serial refuses a terminal as standard output; a planted serial is in no file and no printed line of sample, dump, inspect or read.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_usb_serial_needs_exactly_one_usb_phone test_usb_serial_refuses_a_terminal test_serial_is_never_printed_or_written test_sample_and_dump_make_no_adb_call_without_one_phone", "expect": {"contains": "TRIAL READER NAMED CASES OK 4"}}
+    },
+    {
+      "id": "phone-steps-no-adb-d-no-setting",
+      "text": "Repository, where checked: trial.md and the reader hold no adb -d; every adb of the phone sections of trial.md goes through qn_adb, whose definition uses adb -s; no line of a code block in section 3 matches settings put, svc , cmd connectivity, set_dnd, --set, logcat -G, locksettings, cmd appops set, setprop, pm grant, pm revoke, cmd power, input keyevent, wm dismiss-keyguard or deviceidle whitelist +; the settings table has the columns setting, value, why, who sets it and how to put it back, with the Owner in every who-sets-it cell. The cases read probe/trial/trial.md beside them. Also checked directly here.",
+      "verify": {"kind": "command", "run": "test -f probe/trial/trial.md && ! grep -n 'adb -d' probe/trial/trial.md probe/trial/trial_read.py && python3 -I probe/trial/trial_read_test.py test_trial_md_has_no_adb_d test_reader_has_no_adb_d test_phone_steps_go_through_qn_adb test_phone_steps_change_no_setting test_settings_table_is_complete", "expect": {"contains": "TRIAL READER NAMED CASES OK 5"}}
+    },
+    {
+      "id": "reviewer-leftovers-closed",
+      "text": "Repository, where checked: Hardening reads Can't check yet with no track record before W0, with a second banned uids: heading, and with the order-checked headings swapped (form A and form B); Window reads Can't check yet when events_dropped in sample A or B is missing, null, a bool, text or 1.5; trial.md no longer holds 'Ducking, unducking and fades lower the volume without muting' and says a fade ending in silence logged as volumeShaper is a mute.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_no_track_record_before_w0_cannot_pass test_second_banned_uids_heading_cannot_pass test_headings_in_wrong_order_cannot_pass test_events_dropped_not_a_number_leaves_window_unproven test_fades_sentence_is_corrected", "expect": {"contains": "TRIAL READER NAMED CASES OK 5"}}
+    },
+    {
+      "id": "first-phone-run-report",
+      "text": "Repository, where checked: inspect on first-phone-run files prints the trace report (form, headings found or missing, run players and mutedState words, run mute events by source, banned, call/ring and faded-out membership, run hardening lines by kind, dropped counts) with no result row, no RUN line, no dump text and no serial; trial.md has the first phone run section with what it proves, its duration, its volume and the Owner's actions.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_inspect_trace_report_quotes_nothing_and_judges_nothing test_first_phone_run_section_is_complete", "expect": {"contains": "TRIAL READER NAMED CASES OK 2"}}
+    },
+    {
+      "id": "runner-refuses-skips-and-unknown-names",
+      "text": "Repository, where checked: the case runner exits 1 with no OK line when a case is skipped, and exits 1 with no NAMED CASES OK line for a case name that does not exist.",
+      "verify": {"kind": "command", "run": "python3 -I probe/trial/trial_read_test.py test_runner_refuses_a_skipped_case test_runner_refuses_an_unknown_name && ! python3 -I probe/trial/trial_read_test.py test_no_such_case_exists_here", "expect": {"contains": "TRIAL READER NAMED CASES OK 2"}}
+    },
+    {
+      "id": "named-breaks-caught",
+      "text": "Reader, judged: each break, applied alone to a copy of probe/trial/ under .orpus/reports/mutants/<head12>, makes python3 -I <copy>/trial_read_test.py exit non-zero without TRIAL READER CASES OK: (m1) Hardening below SDK 37 returns Pass n/a; (m2) form B ignores mutedState; (m3) form B ignores mute events; (m4) the filter keeps other apps' player lines word for word; (m5) the filter drops mute event lines; (m6) a dropped run line about a mute is ignored; (m7) the serial rule accepts two USB devices; (m8) the dump summary prints the serial; (m9) a non-integer events_dropped counts as 0; (m10) the track check before W0 removed; (m11) the runner counts a skipped case as passed; (m12) the phone time ignored by the dump time rule of form B; (m13) the call/ring and faded-out lists ignored. Breaks 7, 7d to 7ap of probe-audio-service rev 4, applied to the moved files, are still caught.",
+      "verify": {"kind": "judged", "how": "h=$(git rev-parse HEAD | cut -c1-12); d=.orpus/reports/mutants/$h; mkdir -p \"$d\" && git archive HEAD probe/trial | tar -x -C \"$d\". Apply each break alone with the editor tool to $d/probe/trial/trial_read.py (m11 to trial_read_test.py), run python3 -I \"$d/probe/trial/trial_read_test.py\"; echo \"exit $?\", record the failing cases, undo the break. The criterion fails if a break leaves the cases green or cannot be applied as written. No adb, Gradle or emulator. Remove $d at the end."}
+    },
+    {
+      "id": "trial-guide-judged",
+      "text": "Judged: probe/trial/trial.md states that the 60-minute trial must not run below Android 17 before this change is merged; that a Hardening row at Can't check yet means the trial is not a pass; that no Android 15 or Samsung dump has been read and One UI may print other forms or silence a player without a trace; which traces Hardening reads below SDK 37, each with its AOSP file and tag; one settings table with the value, why each setting is needed, the Owner setting it by hand and how to put it back, and the dropped settings with why; that nobody sets, changes or clears the screen lock; the volume read and compare with the agreed level; the first phone run (what it proves, about 5 minutes, the agreed volume, the Owner's actions, no app-op change); and that the emulator commands are unchanged.",
+      "verify": {"kind": "judged", "how": "Read probe/trial/trial.md sections 3, 4 and 5 against each item; compare section 2 and the emulator rows of section 5 with origin/main (git diff origin/main...HEAD -- probe/trial/trial.md shows no change to an adb -e or emulator command line other than the qn_adb row)."}
+    },
+    {
+      "id": "scope-and-privacy",
+      "text": "Repository, where checked: the diff against main touches only probe/trial/, .dev/changes/probe-trial-reader-muting/, .dev/changes/probe-audio-service/ (moved files and links) and .dev/project.md; its added lines hold no home path, no email address other than the co-author noreply line, no adb serial and no session id. Run git fetch origin first.",
+      "verify": {"kind": "command", "run": "git rev-parse --verify -q origin/main >/dev/null && ! git diff --name-only origin/main...HEAD | grep -vE '^(probe/trial/|\\.dev/changes/probe-trial-reader-muting/|\\.dev/changes/probe-audio-service/|\\.dev/project\\.md$)' && ! git diff origin/main...HEAD | grep -E '^\\+' | grep -nE '/Use[r]s/|/hom[e]/|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[a-z]{2,}' | grep -v 'noreply@anthropic.com' && echo SCOPE AND PRIVACY OK", "expect": {"contains": "SCOPE AND PRIVACY OK"}}
+    },
+    {
+      "id": "process-gates",
+      "text": "Repository, where checked: every relative Markdown link resolves; the vendored naming validator passes its self-test and checksums; the branch and the PR title pass the naming check; the dev-workflow spec validation passes.",
+      "verify": {"kind": "command", "run": "node .github/scripts/check-links.cjs && node .github/pr-naming/standard.cjs test && (cd .github/pr-naming && shasum -a 256 -c SHA256SUMS) && echo PROCESS GATES OK", "expect": {"contains": "PROCESS GATES OK"}}
+    },
+    {
+      "id": "ci-naming",
+      "text": "CI, where checked: the PR naming check is green on the head",
+      "verify": {"kind": "ci-check", "name": "naming"}
+    }
+  ]
+}
