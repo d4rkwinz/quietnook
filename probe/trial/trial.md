@@ -17,7 +17,7 @@ PKG=quietnook.internal.probe.nativeshell
 ACT=$PKG/quietnook.probe.app.ProbeActivity
 RCV=$PKG/quietnook.probe.engine.command.ProbeCommandReceiver
 STATUS=content://$PKG.probe/status
-READER=.dev/changes/probe-audio-service/trial_read.py
+READER=probe/trial/trial_read.py
 ```
 
 `$READER` is run with `python3 -I` from the repository root. It never writes inside the repository; every file it writes goes into `$D`.
@@ -99,7 +99,7 @@ The AVD has no screen PIN. On the 37.0 google_apis image the swipe lock screen s
 adb -e shell input keyevent KEYCODE_WAKEUP && adb -e shell wm dismiss-keyguard && sleep 1
 ```
 
-Then run criterion `apk-builds-for-head` once for the head, and criteria `apk-manifest-exact`, `emu-play-stop-lock-kill` and `emu-play-refused-in-background` as written in [criteria.json](criteria.json), which use that one APK, and the rehearsal of section 5. Their scratch folders are `.orpus/reports/<criterion id>-<head12>`, deleted at the end of each; they only read the APK folder, never write into it or remove it. Delete the AVD afterwards if it is not kept for later changes: `avdmanager delete avd -n qn-probe-37`.
+Then run criterion `apk-builds-for-head` once for the head, and criteria `apk-manifest-exact`, `emu-play-stop-lock-kill` and `emu-play-refused-in-background` as written in [criteria.json](../../.dev/changes/probe-audio-service/criteria.json), which use that one APK, and the rehearsal of section 5. Their scratch folders are `.orpus/reports/<criterion id>-<head12>`, deleted at the end of each; they only read the APK folder, never write into it or remove it. Delete the AVD afterwards if it is not kept for later changes: `avdmanager delete avd -n qn-probe-37`.
 
 ## 3. Early device check (Owner's phone)
 

@@ -1,6 +1,6 @@
 """In-memory cases for trial_read.py (trial.md section 4). Standard library only.
 
-Run with: python3 -I .dev/changes/probe-audio-service/trial_read_test.py
+Run with: python3 -I probe/trial/trial_read_test.py
 It loads the reader from its own folder, so a copy of both files tests the copy. It prints
 TRIAL READER CASES OK <n> only when all n cases pass, and exits non-zero otherwise.
 """
