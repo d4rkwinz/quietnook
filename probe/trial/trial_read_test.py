@@ -2587,9 +2587,43 @@ class Cases(unittest.TestCase):
         self.assertIn("trace: run in banned yes", report)
         report = self.trace(f35(a15(hardening=[FOCUS_RUN])))[2]
         self.assertIn("trace: run hardening lines 1", report)
+        self.assertIn("trace: run hardening lines new 1", report)  # the tester's m26c
+        before = tr.filter_dump(a15(players=[], activity=[], hardening=[FOCUS_RUN], time="9:30:58 AM"), P35_BEFORE_TIME, None)
+        report = self.trace(f35(a15(hardening=[FOCUS_RUN])), before)[2]
+        self.assertIn("trace: run hardening lines 1", report)
+        self.assertIn("trace: run hardening lines new 0", report)  # the same line in the dump before the install
         report = self.trace(f35(a15(hardening=[FOCUS_RUN.replace("uid:10207", "uid:10300")])))[2]
         self.assertIn("trace: run hardening lines 0", report)  # another uid's refused request is not the run's
         self.assertIn("trace: form unknown", self.trace(f35(dump()))[2])
+
+    def test_trace_report_prints_every_dropped_count_both_ways(self):
+        # The tester's pre-push point 2: each count of each `trace: dropped` line at 0 and above 0, with values
+        # that differ by section and by count, so that no count can be fixed to a constant or taken from another.
+        base = f35()
+        for zero in (True, False):
+            after = base
+            want = []
+            for i, s in enumerate(tr.SECTIONS):
+                n, k, m, u = (0, 0, 0, 0) if zero else (4 * i + 4, 4 * i + 3, 4 * i + 2, 4 * i + 1)
+                after = re.sub(r"(?m)^dropped: %s .*$" % s, "dropped: %s %d of the run %d about a mute %d unread %d" % (s, n, k, m, u), after)
+                want.append("trace: dropped %s %d run %d mute %d unread %d" % (s, n, k, m, u))
+            report = self.trace(after)[2]
+            self.assertEqual([x for x in report if x.startswith("trace: dropped ") and "outside" not in x], want, zero)
+
+    def test_trace_report_prints_every_gate_value_both_ways(self):
+        # The other values of the trace report that the gate of 3.1b reads, each with its zero or no and its yes or count.
+        report = self.trace(f35())[2]
+        for want in ("trace: dump before readable", "trace: dump after readable", "trace: run mute event none", "trace: run mute seen no",
+                     "trace: run hardening lines 0", "trace: run hardening lines new 0", "trace: run player start found, dump 326 s after it"):
+            self.assertIn(want, report)
+        report = self.trace(self.bad_filtered()[1], self.bad_filtered()[1])[2]
+        self.assertIn("trace: dump before cannot read", report)
+        self.assertIn("trace: dump after cannot read", report)
+        muted = a15(activity=P35_SYS_STARTS + [start35()] + events35() + [muted35("streamVolume"), muted35("streamVolume", "12-31 09:35:40:000")])
+        report = self.trace(f35(muted))[2]
+        self.assertIn("trace: run mute event source streamVolume 2", report)
+        self.assertIn("trace: run mute seen yes", report)
+        self.assertNotIn("trace: run mute event none", report)
 
     def test_trace_report_of_the_run_player_start(self):
         # Review B2 of PR 6: the start line is what the dump time is measured from; a form the reader does not know loses it.
@@ -2943,7 +2977,8 @@ class Cases(unittest.TestCase):
         self.assertIn("*Known limits at SDK 35.*", p)
         self.assertIn("a line after a blank line inside that log is not read", p)
         self.assertIn("in the `u0a<n>` form", p)
-        self.assertIn("Three kinds of line can hold a mute of the run", p)
+        self.assertIn("Four kinds of line can hold a mute of the run", p)
+        self.assertIn("Fourth, a hardening line that names only the run's piid, without the package, the run's uid or its pid, is not counted as the run's", p)
         self.assertIn("a line of the run in the activity log that holds none of `mut`, `ban` or `fad`", p)
         self.assertIn("The samples are no second proof", p)
         self.assertIn("Only the Owner's listening at the start, at about minutes 20 and 40 and at the end (Heard) can show such a mute.", p)
@@ -2954,14 +2989,21 @@ class Cases(unittest.TestCase):
         self.assertIn("in either report, is a hardening line of the run in a form the reader does not know: it stops us until the reader is fixed.", p)
         self.assertIn("The dump before the install is the exception: it is never run again on its own", p)
         self.assertIn("if the stop came during the hand mute, the Owner sets the agreed volume again by hand", p)
-        self.assertIn("and a `grep` that finds no line", p)
+        self.assertIn("a `grep` that finds no line, as the top of section 3 says, and a command whose fallback on the screen is then used", p)
+        self.assertIn("(an example made up for the test; no Android 15 line of this kind is known)", flat(sec4))
+        self.assertIn("Here, take the file again; in 3.3 a failed read is a failed command of 3.3.", flat(subsection(sec3, "3.9")))
+        self.assertIn("or end early. If `QN_T` is empty or the connection was lost, start again at 3.1b.", flat(subsection(sec3, "3.3")))
         top = flat(sec3.split("\n### 3.1 Before the day\n")[0])
         self.assertIn("**A `grep` that finds no line.** A `grep` that finds no line exits 1. In this section that is not a failed command, in 3.1b and in the hour", top)
         self.assertIn("**Ending early.** One rule holds for every early end, in 3.1b and in the hour", top)
         for x in ("The Owner presses Stop on the probe's screen.", "The probe is uninstalled: `qn_adb uninstall $PKG`, or from the launcher",
-                  '`[ -n "$L" ] && rm -f "$L/first-run"/dumpsys-audio*.txt` for 3.1b, `[ -n "$D" ] && rm -f "$D"/dumpsys-audio*.txt` for the hour',
-                  "The Owner does 3.10 now", "If the probe did not get as far as Play, the steps that do not apply are skipped"):
+                  'For 3.1b the first-run folder is deleted, with the guard of its restart line: `[ -n "$L" ] && rm -rf "$L/first-run"`. For the hour the dump files of the run folder are deleted: `[ -n "$D" ] && rm -f "$D"/dumpsys-audio*.txt`.',
+                  "The Owner does 3.10 now", "Steps that do not apply are skipped, also after step 5 of 3.1b; without `qn_adb` the Owner reads the settings on the screen.",
+                  "or a dump of 3.1b, or the dump before the install, of a form the reader does not know",
+                  "when `crash buffer read` was printed, and a count of 0", "If `QN_T` is empty or the connection was lost, start again at 3.1b."):
             self.assertIn(x, top)
+        self.assertIn("(Ending early, below). If `QN_T` is empty or the connection was lost, start again at 3.1b.", top)
+        self.assertIn("as in 3.5; if `QN_T` is empty or the connection was lost, start again at 3.1b):", top)
         for name in ("3.3", "3.4", "3.5", "3.6", "3.8"):
             self.assertIn("early (Ending early, at the top of section 3)", flat(subsection(sec3, name)), name)
         self.assertFalse([x for x in code_lines(guide()) if x.startswith("rm ") and "$D" in x], "an rm of $D without its guard")

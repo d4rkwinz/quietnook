@@ -267,7 +267,7 @@ Its steps:
   - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, the start line of the run's player (`trace: run player start found, dump <n> s after it`, n a few minutes, never below 0 and never hours), and the hand mute as a mute.
 
   If the form is unknown, a `mute` or `unread` count is above 0, `trace: run hardening lines new` is above 0, or the `dropped hardening` line has a `run` count above 0, the hour does not start, and the trial ends early. The dev reads the counts. For an unknown form, a `mute` or `unread` count or a dropped hardening line of the run, the reader is fixed first, in a later change; for a new refused focus request of the run, the dev looks at the probe and the phone. A `run` count above 0 with `mute 0` is normal in the activity log only (port and format updates of the run).
-  - Ending early, one rule for 3.1b and the hour: the Owner presses Stop, the probe is uninstalled, the dump files of that run folder are deleted, and the Owner does 3.10 at once; steps that do not apply before Play are skipped. A `grep` that finds no line is not a failed command.
+  - Ending early, one rule for 3.1b and the hour: the Owner presses Stop, the probe is uninstalled, the dump files of that run folder are deleted, and the Owner does 3.10 at once; steps that do not apply are skipped, also after step 5 of 3.1b; without `qn_adb` the Owner reads the settings on the screen. A `grep` that finds no line is not a failed command.
 
 ## Errors and Edge Cases
 - No entry, two entries of any kind, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
