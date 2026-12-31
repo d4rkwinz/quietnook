@@ -2366,6 +2366,41 @@ class Cases(unittest.TestCase):
             for x in report:
                 self.assertRegex(x, r"^trace: [a-z0-9/ ()A-Z]+$")
 
+    def bad_filtered(self):
+        """Filtered files the reader cannot read, each with a private name on the line it stops at."""
+        h, z, a, m = self.NAMES
+        good = f35()
+        run_player = next(x for x in good.split("\n") if x.startswith("AudioPlaybackConfiguration piid:103 "))
+        return [good.replace(run_player, run_player + " " + h),
+                good.replace("dropped: players ", "dropped: players %s " % z),
+                good.replace("phone time: " + P35_PHONE, "phone time: %s %s" % (a, m)),
+                good.replace("\nbanned uids:\n", "\nbanned uids:\n10123(%s)\n" % h)]
+
+    def test_sdk35_reason_quotes_no_line_of_a_filtered_file(self):
+        for bad in self.bad_filtered():
+            for args in (dict(after=bad), dict(before=bad.replace("4302", "4999").replace("piid:103", "piid:99"))):
+                r = self.check35(**args)
+                self.assertEqual(self.rows(r)["Hardening"], C, (args.keys(), self.hardening(r)))
+                self.assertRegex(self.hardening(r), r"line \d+ of the filtered file")
+                printed = self.printed(r)
+                for secret in self.NAMES + ("10123",):
+                    self.assertNotIn(secret, printed)
+            lines, code, _ = self.trace(bad)
+            self.assertEqual(code, 2)
+            for secret in self.NAMES + ("10123",):
+                self.assertNotIn(secret, "\n".join(lines))
+
+    def test_trace_report_of_an_unreadable_dump(self):
+        unknown = tr.filter_dump(dump(), P35_PHONE, P35_PID)
+        for after, before, side in ((unknown, None, "after"), (self.bad_filtered()[0], None, "after"), (f35(), self.bad_filtered()[1], "before")):
+            lines, code, report = self.trace(after, before)
+            self.assertEqual(code, 2, (side, report))
+            self.assertIn("trace: dump %s cannot read" % side, report)
+            self.assertIn("trace: dump %s readable" % ("before" if side == "after" else "after"), report)
+        self.assertIn("trace: headings not read", self.trace(unknown)[2])
+        self.assertIn("trace: run mute seen no", self.trace(f35(), self.bad_filtered()[1])[2])
+        self.assertEqual(self.trace(f35())[1], 0)
+
     # The runner (contract rev 2, criterion runner). Each case runs the runner of this same file in a
     # child process: on a copy with one case added, or on this file for an unknown name.
 
