@@ -1,6 +1,6 @@
 # Proposal: Read muting below Android 17 and keep the phone untouched in the trial
 
-**Status**: draft
+**Status**: approved
 
 ## Summary
 
