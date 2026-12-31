@@ -2386,6 +2386,371 @@ class Cases(unittest.TestCase):
         self.assertIn("unknown case: test_no_such_case", out)
 
 
+    # ------------------------------------------------------------ the trial guide (probe/trial/trial.md)
+
+    def test_trial_md_has_no_adb_d(self):
+        self.assertIsNone(re.search(r"(?<![\w-])adb\s+-d(?![\w-])", guide()))
+        self.assertIsNotNone(re.search(r"(?<![\w-])adb\s+-d(?![\w-])", guide() + "\n`adb -d shell getprop`\n"))
+
+    def test_trial_md_qn_adb_uses_transport_id(self):
+        sec3 = guide_part("3")
+        self.assertEqual(bare_adb(sec3), [])
+        defs = [x for x in code_lines(sec3) if x.startswith("qn_adb()")]
+        self.assertEqual(len(defs), 1)
+        self.assertIn('[ -n "$QN_T" ]', defs[0])
+        self.assertIn('adb -t "$QN_T" "$@"', defs[0])
+        sets = [x for x in code_lines(guide()) if "QN_T=" in x and not x.startswith("qn_adb()")]
+        self.assertTrue(sets)
+        for x in sets:
+            self.assertTrue(x.startswith('QN_T=$(python3 -I "$READER" pick '), x)
+        self.assertNotIn("adb -e", sec3)
+        for bad in ("adb shell settings put global airplane_mode_on 1", "adb -s R5CT90ABCDE shell getprop", "adb install probe.apk", "adb -e shell date"):
+            self.assertTrue(bare_adb(sec3 + "\n```\n%s\n```\n" % bad), bad)
+            self.assertTrue(bare_adb(sec3 + "\nRun `%s` first.\n" % bad), bad)
+
+    def test_trial_md_phone_commands_are_allowed(self):
+        sec3 = guide_part("3")
+        cmds = qn_adb_commands(sec3)
+        self.assertGreater(len(cmds), 30)
+        self.assertEqual([c for c in cmds if not allowed_phone_command(c)], [])
+        for c in ("install x.apk", "uninstall p", "logcat -d -b crash", "logcat -g", "shell getprop ro.build.version.sdk", "shell settings get global zen_mode",
+                  "shell date '+%s'", "shell cat /proc/uptime", "shell dumpsys package p", "shell dumpsys activity services p", "shell dumpsys meminfo p",
+                  "shell dumpsys battery", "shell dumpsys power", "shell dumpsys deviceidle whitelist", "shell am start -W -n $ACT",
+                  "shell am broadcast -n $RCV -a quietnook.probe.action.PLAY", "shell am broadcast -n $RCV -a quietnook.probe.action.STOP",
+                  "shell am get-standby-bucket p", "shell cmd media_session volume --stream 3 --get", "shell cmd appops get p RUN_ANY_IN_BACKGROUND",
+                  "shell content query --uri u", "shell content read --uri u"):
+            self.assertTrue(allowed_phone_command(c), c)
+        for c in ("shell settings put global airplane_mode_on 1", "logcat -c", "logcat -d -c", "logcat -b crash -G 1M", "shell date -s 20261231",
+                  "shell date '+%s' -s 1", "shell date", "shell dumpsys battery set level 5", "shell dumpsys battery unplug",
+                  "shell dumpsys deviceidle whitelist +p", "shell cmd media_session volume --stream 3 --set 5", "shell am broadcast -a android.intent.action.X",
+                  "shell am force-stop p", "shell cmd appops set p PLAY_AUDIO ignore", "shell input keyevent KEYCODE_POWER", "shell locksettings clear",
+                  "shell cmd notification set_dnd off", "reboot", "shell rm -rf /sdcard/x", "tcpip 5555"):
+            self.assertFalse(allowed_phone_command(c), c)
+        self.assertTrue([c for c in qn_adb_commands(sec3 + "\nThen `qn_adb shell settings put global wifi_on 0`.\n") if not allowed_phone_command(c)])
+
+    def test_trial_md_settings_table_is_complete(self):
+        sec3 = guide_part("3")
+        self.assertEqual(settings_table_problems(sec3), [])
+        broken = [
+            sec3.replace("| Wi-Fi | off |", "| Wireless | off |"),
+            sec3.replace("| Auto Blocker (Samsung) |", "| Blocker |"),
+            sec3.replace("| Bluetooth | off | a Bluetooth audio device would take the route | the Owner, by hand |",
+                         "| Bluetooth | off | a Bluetooth audio device would take the route | the runner, with adb |"),
+            sec3.replace("| Airplane mode | on |", "| Do Not Disturb | on | calls | the Owner, by hand | the Owner |\n| Airplane mode | on |"),
+            sec3.replace("| Airplane mode | on |", "| Screen lock | swipe | the keyguard | the Owner, by hand | the Owner |\n| Airplane mode | on |"),
+            sec3.replace("| Airplane mode | on | no call can mute the player, and no network can set the clock or zone |", "| Airplane mode | on |  |"),
+        ]
+        for b in broken:
+            self.assertNotEqual(b, sec3)
+            self.assertTrue(settings_table_problems(b))
+
+    def test_trial_md_reader_path_exists(self):
+        found = re.findall(r"^READER=(\S+)$", guide(), re.M)
+        self.assertEqual(len(found), 1)
+        root = pathlib.Path(__file__).resolve().parent.parent.parent
+        self.assertTrue((root / found[0]).is_file(), found[0])
+        self.assertEqual((root / found[0]).resolve(), pathlib.Path(__file__).resolve().with_name("trial_read.py"))
+
+    def test_trial_md_replug_steps_in_order(self):
+        text = guide()
+        sec3 = guide_part("3")
+        picks = [x for x in code_lines(text) if re.search(r"(?<![\w-])pick(?![\w-])", x)]
+        plain = [x for x in picks if "--record" not in x and "--compare" not in x]
+        records = [x for x in picks if "--record" in x]
+        compares = [x for x in picks if "--compare" in x]
+        self.assertEqual(len(plain), 1)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(len(compares), 2)
+        self.assertEqual(len(picks), 5)
+        for x in picks:
+            self.assertIn(x, code_lines(sec3))
+        lines = code_lines(sec3)
+        first_phone = next(i for i, x in enumerate(lines) if re.match(r"qn_adb (install|uninstall|shell am|logcat)", x))
+        self.assertLess(lines.index(plain[0]), first_phone)
+        installs = [i for i, x in enumerate(lines) if x.startswith("qn_adb install ")]
+        self.assertEqual(len(installs), 2)
+        for i in installs:
+            self.assertIn("--record", lines[i + 1])
+        for name in ("3.1b", "3.8"):
+            part = subsection(sec3, name)
+            self.assertEqual(sum(1 for x in code_lines(part) if "--compare" in x), 1, name)
+            self.assertTrue(steps_in_order(part), name)
+            cl = code_lines(part)
+            compare = next(i for i, x in enumerate(cl) if "--compare" in x)
+            sample_b = next(i for i, x in enumerate(cl) if "sample-B.json" in x)
+            self.assertLess(compare, sample_b, name)
+        self.assertEqual(sum(1 for x in code_lines(subsection(sec3, "3.9")) if " dump " in x and "--pid" in x), 1)
+        part = subsection(sec3, "3.8")
+        self.assertFalse(steps_in_order(part.replace("2. Wait 5 s", "2. Wait").replace("4. `pick --compare`", "4. `pick --kompare`")))
+        swapped = part.replace("5. Sample B.", "5. The Owner listens.").replace("6. **The Owner listens again**", "6. Sample B. **The Owner hears again**")
+        self.assertFalse(steps_in_order(swapped))
+
+    def test_trial_md_says_no_adb_over_wifi(self):
+        sec3 = flat(guide_part("3"))
+        self.assertIn("adb over Wi-Fi is not used", sec3)
+        self.assertIn("Wireless debugging stays off", sec3)
+        for word in ("tcpip", "adb connect", "adb pair"):
+            self.assertNotIn(word, sec3)
+
+    def test_trial_md_checks_no_emulator_and_machine_slot(self):
+        sec3 = guide_part("3")
+        part = flat(subsection(sec3, "3.4"))
+        self.assertIn("Before the hour starts", part)
+        self.assertIn("the runner checks that no emulator is running and that the machine slot covers the whole run", part)
+        self.assertIn("a second device during the replug stops the run", part)
+        self.assertIn("ps -axo comm=", part)
+        self.assertNotIn("no emulator is running", flat(subsection(sec3, "3.5")))
+
+    def test_trial_md_states_the_version_condition(self):
+        text = guide()
+        self.assertIn("Below Android 17, use only a reader that has the `dump` command and never prints n/a.", flat(guide_part("3")))
+        self.assertNotIn("before this change is merged", flat(text))
+        self.assertNotIn("n/a (SDK", text)
+        self.assertNotIn("counts as Pass", flat(text))
+
+    def test_trial_md_says_cant_check_yet_is_not_a_pass(self):
+        s = "A Hardening row at Can't check yet makes `RUN: Can't check yet`: the trial is then not a pass, whatever the other rows say."
+        self.assertIn(s, flat(guide_part("3")))
+        self.assertIn(s, flat(guide_part("4")))
+
+    def test_trial_md_says_android_15_and_samsung_are_unread(self):
+        for part in (guide_part("3"), guide_part("4")):
+            p = flat(part)
+            self.assertIn("No dump of an Android 15 phone or of a Samsung device has been read yet", p)
+            self.assertIn("the early form comes from the qn-probe-35 AVD and AOSP, the late form from AOSP only", p.replace("The early form", "the early form"))
+            self.assertIn("One UI may print other forms, or silence a player without a trace.", p)
+
+    def test_trial_md_states_what_the_hand_mute_proves(self):
+        for part in (guide_part("3"), guide_part("4")):
+            p = flat(part)
+            self.assertIn("proves the reporting path for a volume mute only", p)
+            self.assertIn("does not prove that Samsung has no silent path of its own", p.replace("It does not", "it does not"))
+
+    def test_trial_md_nobody_sets_the_screen_lock(self):
+        sec3 = flat(guide_part("3"))
+        self.assertIn("The screen lock is not a setting of the trial. Nobody sets, changes or clears it.", sec3)
+        self.assertNotIn("locksettings", sec3)
+
+    def test_trial_md_reads_and_compares_the_volume(self):
+        sec3 = guide_part("3")
+        get = "qn_adb shell cmd media_session volume --stream 3 --get"
+        for name in ("3.2", "3.4", "3.6"):
+            self.assertIn(get, code_lines(subsection(sec3, name)), name)
+        p = flat(subsection(sec3, "3.4"))
+        self.assertIn("The runner reads the media volume, writes the index on the sheet and compares it with the level agreed with the Owner.", p)
+        self.assertIn("the step stops until the Owner sets the level by hand with the volume keys and a new read matches", p)
+        self.assertIn("the step goes on only when they are equal", p)
+        self.assertNotIn("--set", sec3)
+        self.assertIn("| Media volume | the level agreed with the Owner |", sec3)
+
+    def test_trial_md_checks_alarms_and_listens_twice(self):
+        sec3 = guide_part("3")
+        self.assertIn("no alarm or timer is due in the next 80 minutes", flat(subsection(sec3, "3.1")))
+        self.assertIn("no alarm or timer is due in the next 80 minutes", flat(subsection(sec3, "3.4")))
+        p = flat(subsection(sec3, "3.7"))
+        self.assertIn("At about minutes 20 and 40 of the window the Owner listens without touching the phone", p)
+        self.assertIn('"heard min20: yes"', p)
+        self.assertIn('"heard min40: yes"', p)
+        reads = [x for x in code_lines(guide_part("4")) if " read " in x]
+        self.assertEqual(len(reads), 1)
+        for arg in ("--heard-before yes", "--heard-after yes", "--heard-min20 yes", "--heard-min40 yes", "--hand-mute-seen yes",
+                    '--dumpsys-audio-before "$D/dumpsys-audio-before.txt"', '--dumpsys-audio "$D/dumpsys-audio.txt"'):
+            self.assertIn(arg, reads[0])
+
+    def test_trial_md_drops_do_not_disturb_and_reads_zen_mode(self):
+        text = guide()
+        sec3 = guide_part("3")
+        p = flat(sec3)
+        self.assertIn("Dropped: **Do Not Disturb**.", p)
+        self.assertIn("`zen_mode` is only read", p)
+        self.assertIn("A value other than 0 means the Owner's own Do Not Disturb is on", p)
+        self.assertIn("or Heard can read Fail", p)
+        self.assertIn("qn_adb shell settings get global zen_mode", code_lines(subsection(sec3, "3.2")))
+        self.assertIn("Dropped: **the logcat buffer sizes**.", p)
+        for word in ("set_dnd", "zen_mode 1", "cmd notification"):
+            self.assertNotIn(word, text)
+        self.assertEqual([x for x in code_lines(sec3) if re.search(r"logcat.* -G", x)], [])
+
+    def test_trial_md_section_5_takes_the_raw_android_17_dump(self):
+        sec5 = flat(guide_part("5"))
+        self.assertIn("| `qn_adb` | `adb -e`, after the device check above.", sec5)
+        self.assertIn('The raw Android 17 dump of the emulator is taken with `adb -e shell dumpsys audio > "$D/dumpsys-audio.txt"`', sec5)
+        self.assertIn("because `dump` reads the Android 15 forms only", sec5)
+        self.assertIn("This path is for the AVD rehearsal at SDK 37, not the phone", sec5)
+        self.assertNotIn("adb -e shell dumpsys audio", flat(guide_part("3")))
+
+    def test_trial_md_fades_sentence_is_corrected(self):
+        p = flat(guide_part("4"))
+        self.assertIn("Ducking and unducking lower the volume without muting; a fade that ends in silence and is logged as `volumeShaper` is a mute.", p)
+        self.assertNotIn("Ducking, unducking and fades lower the volume without muting", flat(guide()))
+
+    def test_trial_md_first_phone_run_section_is_complete(self):
+        sec3 = guide_part("3")
+        self.assertIn("\n### 3.1b First phone run, about 5 minutes of sound, not the trial\n", sec3)
+        self.assertNotIn("Tool check", sec3)
+        part = subsection(sec3, "3.1b")
+        p = flat(part)
+        for s in ("It judges nothing, never prints a RUN line, and never counts as the trial.", "What it proves:",
+                  "that the reader can read every file of this phone, and which Android 15 form it prints",
+                  "whether the run's player and its `new player` line appear in the dump",
+                  "whether a short locked, unplugged span leaves a mute trace",
+                  "with the Owner's hand mute, whether this phone reports a volume mute of the run",
+                  "**Duration:** about 5 minutes of sound", "**Volume:** the level agreed with the Owner",
+                  "**What the Owner does:**", "presses volume down to 0, holds 0 for 10 s, and presses volume up to the agreed level again",
+                  "Only the `trace:` lines may be sent to the dev.",
+                  "Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`.",
+                  "Otherwise the hour cannot give a pass.",
+                  "The hour starts only after the first phone run's report shows a recognised form",
+                  "the run's player, and the hand mute as a mute."):
+            self.assertIn(s, p)
+        inspects = [x for x in code_lines(part) if " inspect " in x]
+        self.assertEqual(len(inspects), 2)
+        self.assertIn('--dumpsys-audio "$T/dumpsys-audio.txt"', inspects[0])
+        self.assertIn('--dumpsys-audio "$T/dumpsys-audio-hand-mute.txt"', inspects[1])
+        self.assertEqual(sum(1 for x in code_lines(part) if " dump " in x), 3)
+        self.assertEqual([x for x in code_lines(part) if "settings put" in x or "--set" in x], [])
+
+
+# ---------------------------------------------------------------- the trial guide: helpers of the cases above
+
+
+def guide():
+    """probe/trial/trial.md, read beside this file."""
+    return pathlib.Path(__file__).with_name("trial.md").read_text(encoding="utf-8")
+
+
+def guide_part(n):
+    """Section n of the guide, from its `## n.` heading to the next `## ` heading."""
+    text = guide()
+    start = text.index("\n## %s. " % n)
+    end = text.find("\n## ", start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def subsection(part, name):
+    """Subsection `### name` of a section, up to the next `### ` heading."""
+    start = part.index("\n### %s " % name)
+    end = part.find("\n### ", start + 1)
+    return part[start:] if end < 0 else part[start:end]
+
+
+def flat(text):
+    """The text with every run of white space as one space, so that a wrapped sentence still matches."""
+    return " ".join(text.split())
+
+
+def code_lines(text):
+    """The lines inside ``` fences, stripped, without the empty ones."""
+    out, inside = [], False
+    for x in text.split("\n"):
+        if x.strip().startswith("```"):
+            inside = not inside
+            continue
+        if inside and x.strip():
+            out.append(x.strip())
+    return out
+
+
+def prose(text):
+    """The text outside ``` fences."""
+    out, inside = [], False
+    for x in text.split("\n"):
+        if x.strip().startswith("```"):
+            inside = not inside
+            continue
+        if not inside:
+            out.append(x)
+    return "\n".join(out)
+
+
+def inline_spans(text):
+    """The inline code spans outside the fences, with a table's escaped bar as a bar."""
+    return [s.replace("\\|", "|") for s in re.findall(r"`([^`\n]+)`", prose(text))]
+
+
+ADB_COMMAND = re.compile(r"(?<![\w-])adb(?=\s|$)")
+
+
+def bare_adb(part):
+    """Each code line or inline span of a part that runs adb itself, other than the qn_adb definition."""
+    return [x for x in code_lines(part) + inline_spans(part) if ADB_COMMAND.search(x) and not x.startswith("qn_adb()")]
+
+
+def qn_adb_commands(part):
+    """The arguments of each qn_adb command in a part's code lines and inline spans, up to a pipe, a redirect or a ;."""
+    out = []
+    for x in code_lines(part) + inline_spans(part):
+        for m in re.finditer(r"(?<![\w-])qn_adb\s+([^|>;&]*)", x):
+            if m.group(1).strip():
+                out.append(m.group(1).strip())
+    return out
+
+
+ALLOWED_PHONE = [re.compile(p) for p in (
+    r"install \S+", r"uninstall \S+",
+    r"logcat -d(?: (?!-c\b|-G\b)\S+){0,}", r"logcat -g",
+    r"shell getprop \S+", r"shell settings get (?:global|system|secure) \w+",
+    r"shell date '\+[^' ]*'", r"shell cat /proc/uptime",
+    r"shell dumpsys package \S+", r"shell dumpsys activity services \S+", r"shell dumpsys meminfo \S+",
+    r"shell dumpsys battery", r"shell dumpsys power", r"shell dumpsys deviceidle whitelist",
+    r"shell am start(?: -W)? -n \S+", r"shell am broadcast -n \S+ -a quietnook\.probe\.action\.(?:PLAY|STOP)", r"shell am get-standby-bucket \S+",
+    r"shell cmd media_session volume --stream 3 --get", r"shell cmd appops get \S+(?: [A-Z_]+)?",
+    r"shell content (?:query|read) --uri \S+",
+)]
+
+
+def allowed_phone_command(args):
+    """Whether the arguments of one qn_adb command are of an allowed form, and nothing else."""
+    return any(p.fullmatch(args.strip()) for p in ALLOWED_PHONE)
+
+
+def settings_table_problems(sec3):
+    """What is wrong with the settings table of 3.1, as a list of short reasons."""
+    head = "| Setting | Value for the trial | Why it is needed | Who sets it | How to put it back |"
+    lines = [x.strip() for x in sec3.split("\n")]
+    if lines.count(head) != 1:
+        return ["no single settings table"]
+    i = lines.index(head) + 2
+    rows = []
+    while i < len(lines) and lines[i].startswith("|"):
+        rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+        i += 1
+    problems = []
+    names = [r[0] for r in rows]
+    for r in rows:
+        if len(r) != 5 or not all(r):
+            problems.append("a row without five filled cells: %s" % r[0])
+        elif not r[3].startswith("the Owner, by hand"):
+            problems.append("not set by the Owner's hand: %s" % r[0])
+        if re.search(r"(?i)do not disturb|screen lock", r[0]):
+            problems.append("a row that is not a setting of the trial: %s" % r[0])
+    for need in ("Wi-Fi", "Auto Blocker (Samsung)", "Airplane mode", "Bluetooth", "Media volume"):
+        if need not in names:
+            problems.append("no row: %s" % need)
+    return problems
+
+
+REPLUG_STEPS = (r"Plug the cable in without waking the screen", r"Wait 5 s", r"wakes and unlocks the phone",
+                r"confirms that the cable is in and the phone is unlocked", r"`pick --compare`", r"Sample B", r"listens", r"dump")
+
+
+def steps_in_order(part):
+    """Whether the replug steps of a subsection appear in their order, each in its own numbered item."""
+    items = re.findall(r"^\s*(\d)\. (.*)$", prose(part), re.M)
+    first = next((i for i, (_, x) in enumerate(items) if re.search(REPLUG_STEPS[0], x)), None)
+    if first is None:
+        return False
+    items = items[first:first + 7]
+    if [n for n, _ in items] != [str(k) for k in range(1, 8)]:
+        return False
+    want = [(0,), (1,), (2, 3), (4,), (5,), (6,), (7,)]
+    for (_, item), keys in zip(items, want):
+        for k in keys:
+            if not re.search(REPLUG_STEPS[k], item):
+                return False
+    return True
+
+
 # ---------------------------------------------------------------- Android 15 (SDK 35) fixtures
 #
 # Early form: reduced from real `dumpsys audio` files of qn-probe-35 (the AVD: Android 15, API 35, an
