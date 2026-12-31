@@ -3,6 +3,9 @@
 Run with: python3 -I probe/trial/trial_read_test.py
 It loads the reader from its own folder, so a copy of both files tests the copy. It prints
 TRIAL READER CASES OK <n> only when all n cases pass, and exits non-zero otherwise.
+With case names as arguments it runs only those, prints TRIAL READER CASE OK <name> for each
+and TRIAL READER NAMED CASES OK <k> at the end, and exits non-zero on a name it does not know.
+A skipped case, an expected failure or an unexpected success fails the run in both modes.
 """
 
 import contextlib
@@ -1648,10 +1651,74 @@ class Cases(unittest.TestCase):
         self.assertEqual(st["fgs_type"], 2)
         self.assertEqual(len(st), 11)
 
+    # The runner (contract rev 2, criterion runner). Each case runs the runner of this same file in a
+    # child process: on a copy with one case added, or on this file for an unknown name.
+
+    RUNNER_MARK = '\nif __name__ == "__main__":\n'
+
+    def run_runner(self, path, names):
+        p = subprocess.run([sys.executable, "-I", str(path)] + names, capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout + p.stderr
+
+    def run_copy_with(self, added, name):
+        """Runs the runner of a copy of this file, with `added` defining Cases.<name>, on that case and one plain case."""
+        src = pathlib.Path(__file__).read_text()
+        self.assertEqual(src.count(self.RUNNER_MARK), 1)
+        with tempfile.TemporaryDirectory() as d:
+            here = pathlib.Path(d)
+            (here / "trial_read.py").write_text(pathlib.Path(__file__).with_name("trial_read.py").read_text())
+            (here / "trial_read_test.py").write_text(src.replace(self.RUNNER_MARK, "\n\n" + added + "\n" + self.RUNNER_MARK))
+            return self.run_runner(here / "trial_read_test.py", ["test_status_row_parsing", name])
+
+    def assert_refused(self, code, out):
+        self.assertEqual(code, 1, out)
+        for line in out.splitlines():
+            self.assertFalse(line.startswith("TRIAL READER"), out)
+
+    def test_runner_refuses_a_skipped_case(self):
+        control = "def _added(self):\n    self.assertTrue(True)\n\nCases.test_zz_added = _added\n"
+        code, out = self.run_copy_with(control, "test_zz_added")
+        self.assertEqual(code, 0, out)
+        self.assertIn("TRIAL READER CASE OK test_zz_added\n", out)
+        self.assertIn("TRIAL READER NAMED CASES OK 2\n", out)
+        skipped = "@unittest.skip('added')\ndef _added(self):\n    self.fail('skipped cases do not run')\n\nCases.test_zz_added = _added\n"
+        self.assert_refused(*self.run_copy_with(skipped, "test_zz_added"))
+        skipped_inside = "def _added(self):\n    self.skipTest('added')\n\nCases.test_zz_added = _added\n"
+        self.assert_refused(*self.run_copy_with(skipped_inside, "test_zz_added"))
+
+    def test_runner_refuses_expected_failures_and_unexpected_successes(self):
+        failing = "@unittest.expectedFailure\ndef _added(self):\n    self.fail('added')\n\nCases.test_zz_added = _added\n"
+        self.assert_refused(*self.run_copy_with(failing, "test_zz_added"))
+        passing = "@unittest.expectedFailure\ndef _added(self):\n    self.assertTrue(True)\n\nCases.test_zz_added = _added\n"
+        self.assert_refused(*self.run_copy_with(passing, "test_zz_added"))
+
+    def test_runner_refuses_an_unknown_name(self):
+        code, out = self.run_runner(pathlib.Path(__file__), ["test_status_row_parsing", "test_no_such_case"])
+        self.assert_refused(code, out)
+        self.assertIn("unknown case: test_no_such_case", out)
+
+
+def run_cases(names):
+    """Runs the named cases, or all cases when none is named; returns the exit code."""
+    known = unittest.defaultTestLoader.getTestCaseNames(Cases)
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        print("unknown case: %s" % ", ".join(unknown), file=sys.stderr)
+        return 1
+    result = unittest.TextTestRunner(verbosity=1).run(unittest.TestSuite([Cases(n) for n in (names or known)]))
+    refused = len(result.skipped) + len(result.expectedFailures) + len(result.unexpectedSuccesses)
+    if refused:
+        print("refused: %d skipped cases, expected failures or unexpected successes" % refused, file=sys.stderr)
+    if not result.wasSuccessful() or refused or result.testsRun < 1:
+        return 1
+    if names:
+        for n in names:
+            print("TRIAL READER CASE OK %s" % n)
+        print("TRIAL READER NAMED CASES OK %d" % len(names))
+    else:
+        print("TRIAL READER CASES OK %d" % result.testsRun)
+    return 0
+
 
 if __name__ == "__main__":
-    result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loadTestsFromTestCase(Cases))
-    if result.wasSuccessful() and result.testsRun >= 1:
-        print("TRIAL READER CASES OK %d" % result.testsRun)
-        sys.exit(0)
-    sys.exit(1)
+    sys.exit(run_cases(sys.argv[1:]))
