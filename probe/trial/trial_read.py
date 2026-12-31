@@ -585,9 +585,7 @@ class Filtered(object):
             if m:
                 self.kept["hardening"].append("%s focus denied uid:%s%s" % (m.group(1), m.group(2), " (run)" if int(m.group(2)) in self.run_uids else ""))
             else:
-                mine = self.drop("hardening", lines[n])
-                at = LOG_TIME.match(lines[n])
-                self.kept["hardening"].append("%s line in another form%s" % (lines[n][:at.end() - 1] if at else "no time", " (run)" if mine else ""))
+                self.drop("hardening", lines[n])
 
     def read_players(self, lines, players, pid):
         for n, m in players:
@@ -683,7 +681,6 @@ def filter_dump(text, phone_time, pid):
 F_DROPPED = re.compile(r"dropped: (%s) (\d+) of the run (\d+) about a mute (\d+) unread (\d+)" % "|".join(SECTIONS))
 F_OUTSIDE = re.compile(r"dropped: outside (\d+)")
 F_FOCUS = re.compile(T + r"focus denied uid:(\d+)(?: \(run\))?")
-F_OTHER = re.compile(r"(\d{2}-\d{2} \d{2}:\d{2}:\d{2}:\d{3}|no time) line in another form( \(run\))?")
 F_RUN_PLAYER = re.compile(r"AudioPlaybackConfiguration piid:(\d+) u/pid:(\d+)/(\d+) state:([a-z]+) mutedState:(\S+(?: \S+)*)")
 F_PLAYER = re.compile(r"AudioPlaybackConfiguration piid:(\d+) u/pid:(\d+)/(\d+)")
 F_FADED = re.compile(r"uid:(\d+) piids:(\d+(?:,\d+)*)?")
@@ -714,7 +711,6 @@ class FilteredDump(object):
         self.dropped = {}
         self.outside = None
         self.focus, self.players, self.faded, self.events = [], [], [], []
-        self.other = []  # hardening lines in another form: (log time or None, of the run)
         self.lists = dict((s, []) for s in ("callring", "banned", "awaiting"))
         if not text or not text.strip():
             self.problem = "missing or empty"
@@ -788,10 +784,6 @@ class FilteredDump(object):
             m = F_FOCUS.fullmatch(x)
             if m:
                 self.focus.append((m.group(1), int(m.group(2))))
-                return True
-            m = F_OTHER.fullmatch(x)
-            if m:
-                self.other.append((None if m.group(1) == "no time" else m.group(1), bool(m.group(2))))
             return bool(m)
         if s == "players":
             m = F_RUN_PLAYER.fullmatch(x)
@@ -910,20 +902,18 @@ class Sdk35Pair(object):
         unread = [(s, after.dropped[s][3]) for s in ("players",) + LISTS + ("activity",) if after.dropped[s][3]]
         if unread:
             self.waits.append("the dump after the run has %d unread lines in %s" % (sum(c for _, c in unread), ", ".join(s for s, _ in unread)))
-        about = [(s, after.dropped[s][2]) for s in SECTIONS if s != "hardening" and after.dropped[s][2]]
+        # A hardening line of the run in a form the reader does not know is dropped with no text, so it
+        # cannot be told from a line of the dump before the install: any such line waits.
+        if after.dropped["hardening"][1]:
+            self.waits.append("the dump after the run dropped %d hardening lines of the run in a form the reader does not know" % after.dropped["hardening"][1])
+        about = [(s, after.dropped[s][2]) for s in SECTIONS if after.dropped[s][2]]
         if about:
             self.waits.append("the dump after the run dropped %d lines of the run about a mute, a ban or a fade, in %s" % (sum(c for _, c in about), ", ".join(s for s, _ in about)))
         old = set(before.focus) if not before.problem else set()
         focus_new = sum(1 for f in after.focus if f[1] in uids and f not in old)
         if focus_new:
             self.waits.append("%d new hardening lines of the run's uid in the dump after the run" % focus_new)
-        # A hardening line of the run in a form the reader does not know: new unless the dump before
-        # the install holds a hardening line of the same log time (to the millisecond).
-        old_times = set(o[0] for o in before.other if o[0]) if not before.problem else set()
-        other_new = sum(1 for o in after.other if o[1] and (o[0] is None or o[0] not in old_times))
-        if other_new:
-            self.waits.append("%d new hardening lines of the run in a form the reader does not know, in the dump after the run" % other_new)
-        self.hardening_new = focus_new + other_new
+        self.hardening_new = focus_new
         if mine and not lost:
             starts = [after.log_time(e[0]) for e in begun if e[2][0] in set(p[0] for p in mine)]
             if after.now is None:
@@ -1433,7 +1423,7 @@ def trace_report(before_text, after_text, pid):
     out.append("trace: run in call/ring %s" % ("yes" if pair.piids & set(after.lists["callring"]) else "no"))
     out.append("trace: run in faded out %s" % ("yes" if pair.piids & faded else "no"))
     out.append("trace: run in awaiting %s" % ("yes" if pair.piids & set(after.lists["awaiting"]) else "no"))
-    out.append("trace: run hardening lines %d" % (sum(1 for f in after.focus if f[1] in pair.uids) + sum(1 for o in after.other if o[1])))
+    out.append("trace: run hardening lines %d" % sum(1 for f in after.focus if f[1] in pair.uids))
     out.append("trace: run hardening lines new %d" % pair.hardening_new)
     for s in SECTIONS:
         n, k, m, u = after.dropped[s]

@@ -1531,11 +1531,12 @@ class Cases(unittest.TestCase):
 
     # The sample command
 
-    def sample_main(self, out, fail=False):
+    def sample_main(self, out, fail=False, where=("--transport", "7")):
         calls = []
 
         def fake(cmd):
-            flag, args = tuple(cmd[:2]), tuple(cmd[2:])
+            n = 1 if list(cmd[:1]) == ["-e"] else 2
+            flag, args = tuple(cmd[:n]), tuple(cmd[n:])
             calls.append(flag + args)
             if fail and "content" in args:
                 raise subprocess.CalledProcessError(1, "adb")
@@ -1547,7 +1548,7 @@ class Cases(unittest.TestCase):
         tr.adb_run = fake
         try:
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = tr.main(["sample", "--transport", "7", "--out", out])
+                code = tr.main(["sample"] + list(where) + ["--out", out])
         finally:
             tr.adb_run = real
         return code, calls
@@ -1561,6 +1562,11 @@ class Cases(unittest.TestCase):
             self.assertEqual((data["target"], data["uptime_s"], data["status"]["frames_rendered"]), ("device", 5100.25, 480))
             self.assertEqual(len(calls), 2)
             self.assertTrue(all(c[:2] == ("-t", "7") for c in calls))
+            # --target emulator reaches the record and the adb calls
+            out = os.path.join(d, "sample-E.json")
+            code, calls = self.sample_main(out, where=("--target", "emulator"))
+            self.assertEqual((code, json.load(open(out))["target"]), (0, "emulator"))
+            self.assertTrue(calls and all(c[:1] == ("-e",) for c in calls))
 
     def test_failed_sample_leaves_no_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1840,48 +1846,51 @@ class Cases(unittest.TestCase):
               "12-31 09:33:00:001 AudioHardening volume control for api 3 ignored for " + PKG + " (10207), level: partial usage: 0 exemption: 0",
               "AudioHardening background playback muted for " + PKG + ", level: partial")
 
+    WAIT_HARD = "hardening lines of the run in a form the reader does not know"
+
     def test_sdk35_hardening_line_of_run_in_another_form_cannot_pass(self):
+        # Dropped and counted with no text of it kept, its log time included; the count alone stops a Pass,
+        # also when the line does not mention a mute (the second line: a volume change ignored).
         for line in self.HARD35:
             after = f35(a15(hardening=[line]))
             self.assertIn("dropped: hardening 1 of the run 1 about a mute ", after, line)
-            self.assertIn(" line in another form (run)\n", after, line)
-            for secret in (PKG, "AudioHardening", "background", "volume control", "(10207)"):
+            self.assertEqual(after.split("\nEvents log: Hardening enforcement\n")[1].split("\n")[0], "", line)  # nothing kept
+            for secret in (PKG, "AudioHardening", "background", "volume control", "(10207)", "09:33:00", "line in another form"):
                 self.assertNotIn(secret, after, (line, secret))
             r = self.check35(after=after)
-            self.assert_cant35(r, line, "1 new hardening lines of the run in a form the reader does not know")
-            self.assertIn("1 new hardening lines of the run", self.hardening(r))
-            self.assertIn("trace: run hardening lines new 1", self.trace(after)[2])
+            self.assert_cant35(r, line, "dropped 1 " + self.WAIT_HARD)
+            if "volume control" not in line:  # a mute word: also named among the dropped lines about a mute
+                waits = tr.Sdk35Pair(F35_BEFORE, after, P35_PID).waits
+                self.assertIn("the dump after the run dropped 1 lines of the run about a mute, a ban or a fade, in hardening", waits, line)
+            report = self.trace(after)[2]
+            self.assertIn("trace: dropped hardening 1 run 1 mute %d unread 0" % (0 if "volume control" in line else 1), report)
 
-    def test_sdk35_old_hardening_line_of_run_in_another_form_passes(self):
-        # The same log time in the dump before the install: the line is not new. A line with no log time is always new.
+    def test_sdk35_hardening_line_of_run_in_another_form_in_both_dumps_cannot_pass(self):
+        # No old-line exception for a form the reader does not know: the same line in the dump before the
+        # install still stops a Pass (the first phone run shows it before the hour).
         for line in self.HARD35:
             before = tr.filter_dump(a15(players=[], activity=[], hardening=[line], time="9:30:58 AM"), P35_BEFORE_TIME, None)
-            r = self.check35(after=f35(a15(hardening=[line])), before=before)
-            if line.startswith("AudioHardening"):
-                self.assert_cant35(r, line, "1 new hardening lines of the run in a form the reader does not know")
-            else:
-                self.assertEqual(self.rows(r)["Hardening"], P, (line, self.hardening(r)))
-        before = tr.filter_dump(a15(players=[], activity=[], hardening=[self.HARD35[0]], time="9:30:58 AM"), P35_BEFORE_TIME, None)
-        self.assert_cant35(self.check35(after=f35(a15(hardening=[self.HARD35[1]])), before=before), "another time", "1 new hardening lines of the run in a form")
+            self.assertNotIn("09:33:00", before)
+            self.assert_cant35(self.check35(after=f35(a15(hardening=[line])), before=before), line, self.WAIT_HARD)
 
     def test_sdk35_hardening_line_of_another_app_passes(self):
         line = "12-31 09:33:00:000 AudioHardening background playback muted for com.example.other (10300), level: partial, reason: 6, usage: USAGE_MEDIA"
         after = f35(a15(hardening=[line]))
         self.assertIn("dropped: hardening 1 of the run 0 about a mute 0 unread 0\n", after)
-        self.assertIn("12-31 09:33:00:000 line in another form\n", after)
+        self.assertNotIn("09:33:00", after)  # counted by section only, no log time
         self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
 
     def test_sdk35_hardening_line_with_the_run_piid_by_chance_passes(self):
         # Review of 47b4238, finding 1: the hardening log names apps by package, uid and pid; a number equal to
-        # the run's piid (103) there is another app's. A new line naming the run's uid or pid still blocks.
+        # the run's piid (103) there is another app's. A line naming the run's uid or pid still blocks.
         other = "12-31 09:33:00:000 AudioHardening volume control for api 103 ignored for com.example.other (10301), level: partial usage: 0 exemption: 0"
         after = f35(a15(hardening=[other]))
-        self.assertIn("12-31 09:33:00:000 line in another form\n", after)
+        self.assertIn("dropped: hardening 1 of the run 0 about a mute 0 unread 0\n", after)
         self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
         for run_line in (other.replace("(10301)", "(10207)"), other.replace("(10301)", "(10301) pid 4302")):
             after = f35(a15(hardening=[run_line]))
-            self.assertIn("12-31 09:33:00:000 line in another form (run)\n", after, run_line)
-            self.assert_cant35(self.check35(after=after), run_line, "1 new hardening lines of the run in a form the reader does not know")
+            self.assertIn("dropped: hardening 1 of the run 1 about a mute 0 unread 0\n", after, run_line)
+            self.assert_cant35(self.check35(after=after), run_line, "dropped 1 " + self.WAIT_HARD)
         # In the activity log the piid stays a number of the run.
         base = P35_SYS_STARTS + [start35()] + events35()
         self.assertRegex(f35(a15(activity=base + ["12-31 09:34:00:000 player 103 muted by policy"])), r"dropped: activity \d+ of the run \d+ about a mute 1 ")
@@ -2024,6 +2033,99 @@ class Cases(unittest.TestCase):
             finally:
                 tr.adb_run = real
             self.assertFalse(os.path.exists(os.path.join(d, "s.json")))
+
+    def read_main(self, d, drop=(), extra=(), long=False, crash_after="", crash_before=""):
+        """read through main on SDK 35 files, every answer yes unless dropped or overridden; returns the row results and the code."""
+        files = {"e": EXPORT35_LONG if long else EXPORT35, "a": json.dumps(sample(T_A, pid=P35_PID)),
+                 "b": json.dumps(sample(T_B if long else T_W0 + 215, pid=P35_PID)), "c": crash_before, "k": crash_after,
+                 "x": F35_BEFORE, "y": f35(phone=P35_PHONE_LONG) if long else f35()}
+        for name, body in files.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(body)
+        args = {"--export": "e", "--sample-a": "a", "--sample-b": "b", "--crash-before": "c", "--crash-after": "k",
+                "--dumpsys-audio-before": "x", "--dumpsys-audio": "y"}
+        argv = ["read"]
+        for flag, name in args.items():
+            if flag not in drop:
+                argv += [flag, os.path.join(d, name)]
+        answers = {"--heard-before": "yes", "--heard-after": "yes", "--heard-min20": "yes", "--heard-min40": "yes", "--hand-mute-seen": "yes"}
+        answers.update(dict(extra))
+        for flag, value in answers.items():
+            if flag not in drop and value is not None:
+                argv += [flag, value]
+        with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()):
+            code = tr.main(argv)
+        rows = dict(re.match(r"(\w[\w ]*?):\s+(Pass|Fail|Can't check yet)", x).groups() for x in o.getvalue().splitlines() if re.match(r"\w[\w ]*?:\s+(Pass|Fail|Can't check yet)", x))
+        return rows, code
+
+    def test_every_rule_option_reaches_its_rule_through_main(self):
+        # The tester's m14 at the command line, and the same kind for every option that reaches a rule.
+        with tempfile.TemporaryDirectory() as d:
+            rows, _ = self.read_main(d)
+            self.assertEqual((rows["Hardening"], rows["Heard"]), (P, P))
+            for flag in ("--hand-mute-seen", "--dumpsys-audio-before", "--dumpsys-audio"):
+                self.assertEqual(self.read_main(d, drop=(flag,))[0]["Hardening"], C, flag)
+            self.assertEqual(self.read_main(d, extra=(("--hand-mute-seen", "no"),))[0]["Hardening"], C)
+            for flag in ("--heard-before", "--heard-after", "--heard-min20", "--heard-min40"):
+                self.assertEqual(self.read_main(d, drop=(flag,))[0]["Heard"], C, flag)
+                self.assertEqual(self.read_main(d, extra=((flag, "no"),))[0]["Heard"], F, flag)
+            self.assertEqual(self.read_main(d, crash_after="FATAL EXCEPTION: main Process: %s\n" % PKG)[0]["Survival"], F)
+            crash = "FATAL EXCEPTION: main Process: %s\n" % PKG
+            self.assertEqual(self.read_main(d, crash_before=crash)[0]["Survival"], F)  # fewer crash lines after
+            self.assertEqual(self.read_main(d, crash_before=crash, crash_after=crash)[0]["Survival"], P)
+            rows, code = self.read_main(d, long=True)
+            self.assertEqual((rows["Window"], rows["Hardening"], code), (P, P, 0))  # the whole SDK 35 hour passes through main
+            self.assertEqual(self.read_main(d, long=True, drop=("--hand-mute-seen",)), (dict(rows, Hardening=C, RUN=C), 2))
+            self.assertEqual(self.read_main(d, long=True, extra=(("--min-window", "7200"),))[0]["Window"], C)
+            self.assertEqual(self.read_main(d, extra=(("--min-window", "180"),))[1], 3)  # a phone: refused
+
+    def test_every_unreadable_value_stops_with_its_kind_only(self):
+        # The tester's m8 at the uptime read of pick --record, and every other stop on a value that cannot be read.
+        h = self.NAMES[0]
+        cases = [
+            (["pick", "--model", "Phone 9", "--sdk", "35", "--transport", "7", "--record", "R"], FakeAdb(uptimes=("abc 9000.00",)), "pick stopped at uptime: cannot be read"),
+            (["pick", "--model", "Phone 9", "--sdk", "35", "--transport", "7", "--record", "R"], FakeAdb(uptimes=("inf 9000.00",)), "pick stopped at uptime: cannot be read"),
+            (["pick", "--model", "Phone 9", "--sdk", "35", "--transport", "7", "--record", "R"], FakeAdb(uptimes=("",)), "pick stopped at uptime: cannot be read"),
+            (["pick", "--model", "Phone 9", "--sdk", "35", "--transport", "7", "--record", "R"], FakeAdb(boot=h), "pick stopped at boot count: cannot be read"),
+            (["pick", "--model", "Phone 9", "--sdk", "35", "--transport", "7", "--record", "R"], FakeAdb(package="Packages:\n  Package [%s]\n" % h), "pick stopped at package: probe missing"),
+            (["pick", "--model", "Phone 9", "--sdk", "35"], FakeAdb(model=h), "pick stopped at model: model differs"),
+            (["pick", "--model", "Phone 9", "--sdk", "35"], FakeAdb(sdk=h), "pick stopped at sdk: SDK differs"),
+            (["pick", "--model", "Phone 9", "--sdk", "35"], FakeAdb(listing="List of devices attached\n%s unauthorized usb:1-1 transport_id:7\n" % h),
+             "pick stopped at devices: unauthorised"),
+            (["pick", "--model", "Phone 9", "--sdk", "35"], FakeAdb(listing="List of devices attached\n%s %s usb:1-1 transport_id:7\n" % (h, h)),
+             "pick stopped at devices: no authorised USB phone"),
+            (["pick", "--model", "Phone 9", "--sdk", "35"], FakeAdb(listing="List of devices attached\n%s device usb:1-1 transport_id:%s\n" % (h, h)),
+             "pick stopped at devices: no authorised USB phone"),
+            (["pick", "--model", "Phone 9", "--sdk", "35"], FakeAdb(listing="List of devices attached\n%s device usb:1\n%s device usb:2\n" % (h, h)),
+             "pick stopped at devices: more than one device"),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            real = tr.adb_run
+            try:
+                for argv, stub, want in cases:
+                    argv = [os.path.join(d, "r.json") if x == "R" else x for x in argv]
+                    tr.adb_run = stub
+                    with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                        code = tr.main(argv)
+                    self.assertEqual((code, o.getvalue(), e.getvalue()), (3, "", "trial_read: %s\n" % want), (argv, want))
+                    self.assertFalse(os.path.exists(os.path.join(d, "r.json")))
+                stub = FakeAdb()
+
+                def bad_status(args):
+                    if "content" in args:
+                        return "Row: 0 state=playing, run_id=%s, pid=%s, elapsed_ns=12\n" % (RUN_A, h)
+                    return stub(args)
+                tr.adb_run = bad_status
+                with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                    code = tr.main(["sample", "--transport", "7", "--out", os.path.join(d, "s.json")])
+                self.assertEqual((code, o.getvalue(), e.getvalue()), (3, "", "trial_read: sample stopped at status: the probe's status or the uptime cannot be read\n"))
+            finally:
+                tr.adb_run = real
+            # inspect, on a value the output cannot hold: the kind only
+            paths = self.files(d, b=json.dumps(sample(T_B, state="playing\udce9")))
+            with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                code = tr.main(["inspect"] + paths)
+            self.assertEqual((code, o.getvalue(), e.getvalue()), (3, "", "trial_read: cannot read a value in the input files (UnicodeEncodeError); no result\n"))
 
     def test_ctrl_c_stops_with_exit_3_and_no_traceback(self):
         # Review M5 of PR 6: a traceback would print the reader's path.
@@ -2485,6 +2587,8 @@ class Cases(unittest.TestCase):
         self.assertIn("trace: run in banned yes", report)
         report = self.trace(f35(a15(hardening=[FOCUS_RUN])))[2]
         self.assertIn("trace: run hardening lines 1", report)
+        report = self.trace(f35(a15(hardening=[FOCUS_RUN.replace("uid:10207", "uid:10300")])))[2]
+        self.assertIn("trace: run hardening lines 0", report)  # another uid's refused request is not the run's
         self.assertIn("trace: form unknown", self.trace(f35(dump()))[2])
 
     def test_trace_report_of_the_run_player_start(self):

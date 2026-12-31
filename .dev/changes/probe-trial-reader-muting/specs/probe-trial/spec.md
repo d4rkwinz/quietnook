@@ -42,7 +42,7 @@ A readable mute trace of the run in the dump after the run SHALL give Fail, befo
 - THEN Hardening reads Pass
 
 #### Scenario: A hardening line already in the dump before the install is not new
-- WHEN the same hardening line of the run's uid is in both dumps, and nothing else of the run is wrong
+- WHEN the same refused focus request (`Focus request DENIED`) of the run's uid is in both dumps, and nothing else of the run is wrong
 - THEN Hardening reads Pass
 
 #### Scenario: An unmuted run in the late form passes
@@ -76,7 +76,8 @@ The system SHALL never print "n/a" for Hardening. At SDK 35 it SHALL read Can't 
 - the dump after the run has no readable phone time, or was taken before the window ended;
 - in the dump after the run, a `players:` line or a list line could not be read for its numbers, or the activity log does not end at `allowed capture policies:` (as after a blank line inside it);
 - in a read section of the dump after the run, a dropped line of the run mentions a mute, a ban or a fade;
-- a hardening line of the run is in the dump after the run and not in the dump before the install: a refused focus request of the run's uid, or a line in another form that names the package, the run's uid or its pid, with no line of the same log time in the dump before the install;
+- a refused focus request of the run's uid is in the dump after the run and not in the dump before the install;
+- the dump after the run dropped a hardening line of the run (one that names the package, the run's uid or its pid), also when the dump before the install holds the same line;
 - `--hand-mute-seen` is missing or `no`.
 
 The dump before the install is taken without the run's pid. Its lines decide no Fail and no wait, except the swapped-files check above.
@@ -111,7 +112,7 @@ The system's `dump` command SHALL run `date` and `dumpsys audio` on the phone, k
 - Each kept line SHALL be matched in full and rebuilt from its matched parts. A line of another process SHALL keep only its piid and u/pid.
 - The run player's line SHALL keep its state and its mute words; an unknown word SHALL be written as `(unknown)`.
 - Each section SHALL be followed by one blank line.
-- Every other line of a read section SHALL be dropped and counted, without its text. A hardening line in another form SHALL be written as its log time (or `no time`) and `line in another form`, with `(run)` when it is the run's, and nothing else of it.
+- Every other line of a read section SHALL be dropped and counted, without its text; its log time counts as text.
 - A line is of the run when it names the package, or when, after its leading log time, it holds the run's pid, uid or a run piid as a whole number; in the hardening log a piid does not count. Whether it is about a mute is read without regard to case (`mut`, `ban`, `fad`).
 - Lines outside the read sections SHALL only be counted in one total, and SHALL never decide a row.
 - A dump that is not an Android 15 dump SHALL be written as its header and `form: unknown` only. A dump with no player line SHALL be written with `form: android15`.
@@ -238,7 +239,7 @@ The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`y
 - whether the start line of the run's player was found, and how many seconds after it the dump was taken;
 - the run's mute events by source word;
 - whether the run is in the banned, call/ring, faded-out or awaiting lists;
-- the run's hardening lines, and how many of them the dump before the install does not hold;
+- the run's refused focus requests in the hardening log, and how many of them the dump before the install does not hold (a hardening line of the run in another form shows only in the dropped counts);
 - the dropped counts;
 - whether a mute of the run is seen.
 

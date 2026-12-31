@@ -100,7 +100,7 @@ The early mute words are `master streamVolume streamMute appOps clientVolume vol
 - *of the run* means the line names the package, or holds the run's pid, uid or a run piid as a whole number after its leading log time (on qn-probe-35 a log time ends in `:103`, the run's piid); in the hardening log a piid does not count, because that log names apps, not players;
 - *about a mute* means it also holds `mut`, `ban` or `fad`, in any case.
 
-The run's numbers come from `--pid` and the lines that hold it. The dump before the install is taken without `--pid`, so its counts of the run are 0. A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections (the port map, `playback listeners:`, the other event logs) are counted in one total and decide no row. Nothing of a dropped line is written, except for a hardening line in another form: its log time (or `no time`) and `line in another form`, with `(run)` when it is the run's, so that a new line can be told from one the dump before the install holds. The activity log counts one `unread` line when its section does not end at `allowed capture policies:`.
+The run's numbers come from `--pid` and the lines that hold it. The dump before the install is taken without `--pid`, so its counts of the run are 0. A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections (the port map, `playback listeners:`, the other event logs) are counted in one total and decide no row. Nothing of a dropped line is written, not even its log time. Any dropped hardening line of the run keeps Hardening at Can't check yet, also when the dump before the install holds the same line, because nothing is kept to tell them apart. The activity log counts one `unread` line when its section does not end at `allowed capture policies:`.
 
 ### Hardening rules
 - **By SDK**, from the export's `device` record:
@@ -265,7 +265,7 @@ Its steps:
   - Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. Otherwise the hour cannot give a pass.
   - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, the start line of the run's player (`trace: run player start found, dump <n> s after it`, n a few minutes, never below 0 and never hours), and the hand mute as a mute.
 
-  If the form is unknown, a `mute` or `unread` count is above 0, or `trace: run hardening lines new` is above 0, the dev reads the counts, and a later change adds the real form. A `run` count above 0 with `mute 0` is normal in the activity log only (port and format updates of the run).
+  If the form is unknown, a `mute` or `unread` count is above 0, `trace: run hardening lines new` is above 0, or the `dropped hardening` line has a `run` count above 0, the hour does not start: the dev reads the counts, and the reader is fixed first, in a later change. A `run` count above 0 with `mute 0` is normal in the activity log only (port and format updates of the run).
 
 ## Errors and Edge Cases
 - No entry, two entries of any kind, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
