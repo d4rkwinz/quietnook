@@ -2028,6 +2028,33 @@ class Cases(unittest.TestCase):
             self.assertEqual(open(path).read(), "QN filtered dumpsys audio 1\nphone time: 2026-12-31 09:36:30\nform: unknown\n")
             self.assertIn("form unknown", out)
 
+    def test_dump_names_the_headings_of_an_unknown_form(self):
+        h, z = self.NAMES[0], self.NAMES[1]
+        swapped = a15().split("\n")
+        i, j = swapped.index("  players:"), swapped.index("Events log: Hardening enforcement")
+        swapped[i], swapped[j] = swapped[j], swapped[i]
+        near = (a15().replace("  players:\n", "  players (%s %s):\n" % (h, SERIAL))
+                .replace("  banned uids:", "  banned uids: 10123(%s)\n\n  banned uids:" % z)
+                .replace("Events log: playback activity as reported through PlayerBase\n", "Events log: playback activity reported %s\n" % SERIAL))
+        timeout = a15() + "\n*** SERVICE 'audio' DUMP TIMEOUT (10000ms) EXPIRED %s ***\n## Hardening enforcement\n" % h
+        cases = [
+            (swapped, "headings found: hardening 1, players 1, banned 1, activity 1, end 1, order of the five wrong, faded 1, call/ring 1, awaiting 1, "
+                      "Android 17 heading 0, DUMP TIMEOUT 0"),
+            (near, "headings found: hardening 1, players 0, banned 2, activity 0, end 1, faded 1, call/ring 1, awaiting 1, Android 17 heading 0, DUMP TIMEOUT 0"),
+            (timeout, "headings found: hardening 1, players 1, banned 1, activity 1, end 1, order of the five right, faded 1, call/ring 1, awaiting 1, "
+                      "Android 17 heading 1, DUMP TIMEOUT 1"),
+            ("", "headings found: hardening 0, players 0, banned 0, activity 0, end 0, faded 0, call/ring 0, awaiting 0, Android 17 heading 0, DUMP TIMEOUT 0"),
+        ]
+        for raw, want in cases:
+            raw = "\n".join(raw) if isinstance(raw, list) else raw
+            with tempfile.TemporaryDirectory() as d:
+                code, path, out, _ = self.dump_main(d, [raw])
+                self.assertEqual(code, 0)
+                self.assertEqual(open(path).read(), "QN filtered dumpsys audio 1\nphone time: 2026-12-31 09:36:30\nform: unknown\n")
+                self.assertEqual(out, "dump: form unknown: no Android 15 form, only the header is written; " + want + "\n")
+                for planted in (h, z, SERIAL, "reported", "EXPIRED", "10000ms", "10123"):
+                    self.assertNotIn(planted, out)
+
     def test_dump_writes_only_the_filtered_file(self):
         with tempfile.TemporaryDirectory() as d:
             code, path, out, calls = self.dump_main(d, [a15()])
@@ -2597,7 +2624,8 @@ class Cases(unittest.TestCase):
                   "with the Owner's hand mute, whether this phone reports a volume mute of the run",
                   "**Duration:** about 5 minutes of sound", "**Volume:** the level agreed with the Owner",
                   "**What the Owner does:**", "presses volume down to 0, holds 0 for 10 s, and presses volume up to the agreed level again",
-                  "Only the `trace:` lines may be sent to the dev.",
+                  "Only the `trace:` lines may be sent to the dev",
+                  "when `dump` prints `form unknown`, the runner keeps that `dump:` summary line and may send it to the dev with the `trace:` lines.",
                   "Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`.",
                   "Otherwise the hour cannot give a pass.",
                   "The hour starts only after the first phone run's report shows a recognised form",

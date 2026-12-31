@@ -449,7 +449,9 @@ class Filtered(object):
         self.kept = dict((s, []) for s in SECTIONS)
         self.counts = dict((s, [0, 0, 0, 0]) for s in SECTIONS)  # dropped, of the run, about a mute, unread
         self.outside = 0
+        self.unknown_why = None
         if self.headings is None:
+            self.unknown_why = self.heading_report(lines)
             return
         at = self.headings
         spans = {}
@@ -515,6 +517,23 @@ class Filtered(object):
             if at[s] is not None and not at["players"] < at[s] < at["activity"]:
                 return None
         return dict((s, n) for s, n in at.items() if n is not None)
+
+    @staticmethod
+    def heading_report(lines):
+        """For a dump in no Android 15 form: how often each heading was found, in fixed words and numbers only."""
+        found = {}
+        for s, h in (("hardening", A15_HARDENING), ("players", A15_PLAYERS), ("banned", A15_BANNED), ("activity", A15_ACTIVITY), ("end", A15_END),
+                     ("faded", A15_FADED), ("call/ring", A15_CALLRING), ("awaiting", A15_AWAITING)):
+            found[s] = [n for n, x in enumerate(lines) if (x.startswith(h) if s in ("banned", "call/ring", "awaiting") else x.rstrip() == h)]
+        five = ("hardening", "players", "banned", "activity", "end")
+        out = ["%s %d" % (s, len(found[s])) for s in five]
+        if all(len(found[s]) == 1 for s in five):
+            at = [found[s][0] for s in five]
+            out.append("order of the five %s" % ("wrong" if at != sorted(at) else "right"))
+        out.extend("%s %d" % (s, len(found[s])) for s in ("faded", "call/ring", "awaiting"))
+        out.append("Android 17 heading %d" % sum(1 for x in lines if x.strip() == "## Hardening enforcement"))
+        out.append("DUMP TIMEOUT %d" % sum(1 for x in lines if "DUMP TIMEOUT" in x))
+        return "headings found: " + ", ".join(out)
 
     @staticmethod
     def section(lines, i, with_heading):
@@ -626,7 +645,7 @@ class Filtered(object):
 
     def summary(self):
         if self.headings is None:
-            return "form unknown: no Android 15 form, only the header is written"
+            return "form unknown: no Android 15 form, only the header is written; " + self.unknown_why
         return "form %s; %s; outside the read sections %d" % (self.form, ", ".join(
             "%s kept %d dropped %d run %d mute %d unread %d" % ((s, len(self.kept[s])) + tuple(self.counts[s])) for s in SECTIONS), self.outside)
 

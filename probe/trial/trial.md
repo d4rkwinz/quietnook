@@ -252,7 +252,7 @@ python3 -I "$READER" inspect --export "$T/run-export.jsonl" --sample-a "$T/sampl
 - `trace: dropped <section> <n> run <k> mute <m> unread <u>`, and `trace: dropped outside <n>`;
 - `trace: run mute seen yes|no`.
 
-Only the `trace:` lines may be sent to the dev. The files stay on the Owner's Mac. `inspect` exits 0 when every file is readable, 2 otherwise, and 3, with no list, on a value it cannot handle (as `read`, section 4); it never prints a result row or a RUN line.
+Only the `trace:` lines may be sent to the dev, and one more kind of line: when `dump` prints `form unknown`, the runner keeps that `dump:` summary line and may send it to the dev with the `trace:` lines. It names how often each heading was found and, when the five required headings are each there once, whether their order is wrong, in fixed words and numbers only, never text of the dump. The files stay on the Owner's Mac. `inspect` exits 0 when every file is readable, 2 otherwise, and 3, with no list, on a value it cannot handle (as `read`, section 4); it never prints a result row or a RUN line.
 
 **What it decides.**
 
@@ -261,7 +261,7 @@ Only the `trace:` lines may be sent to the dev. The files stay on the Owner's Ma
 
 The form of the dump before the install is on the summary line that `dump` printed for it.
 
-If the form is unknown, or a dropped count of the run is above 0, the dev reads the counts, and a later change adds the real form. Then delete the folder:
+If the form is unknown, or a dropped count of the run is above 0, the dev reads the counts and the `dump:` summary line of the unknown dump, and a later change adds the real form. Then delete the folder:
 
 ```
 rm -rf "$T"
@@ -310,7 +310,7 @@ qn_adb shell cmd appops get $PKG RUN_ANY_IN_BACKGROUND
 qn_adb shell dumpsys deviceidle whitelist | grep -c $PKG
 ```
 
-The hash check must print `probe.apk: OK` with the value of section 1. `crash-before.txt` is the crash baseline: the crash buffer lines that name the probe before this install (usually none, so the file may be empty). The uninstall comes first, so that a stale install killed by it logs its lines before the baselines are taken. `dump` runs `date` and `dumpsys audio` on the phone, keeps both in memory, and writes only the filtered file (section 4); the raw dump is never saved. It prints one summary line with the form and the kept and dropped counts per section. `dumpsys-audio-before.txt` is the hardening baseline; it is deleted after the reading. If its form is `unknown`, stop before the hour: the reader cannot read this phone's dumps (3.1b should have shown it). The first `uninstall` may say the package is unknown; that is fine. Expect `versionName=m0-` plus the first 12 characters of `$H`, no `DEBUGGABLE` flag, and a whitelist count of 0. Do not change the standby bucket, background permission or battery optimization: they are part of what the check observes.
+The hash check must print `probe.apk: OK` with the value of section 1. `crash-before.txt` is the crash baseline: the crash buffer lines that name the probe before this install (usually none, so the file may be empty). The uninstall comes first, so that a stale install killed by it logs its lines before the baselines are taken. `dump` runs `date` and `dumpsys audio` on the phone, keeps both in memory, and writes only the filtered file (section 4); the raw dump is never saved. It prints one summary line with the form and the kept and dropped counts per section. `dumpsys-audio-before.txt` is the hardening baseline; it is deleted after the reading. If its form is `unknown`, keep the `dump:` summary line, which may be sent to the dev (3.1b), and stop before the hour: the reader cannot read this phone's dumps (3.1b should have shown it). The first `uninstall` may say the package is unknown; that is fine. Expect `versionName=m0-` plus the first 12 characters of `$H`, no `DEBUGGABLE` flag, and a whitelist count of 0. Do not change the standby bucket, background permission or battery optimization: they are part of what the check observes.
 
 ### 3.4 Set the trial conditions
 
@@ -409,7 +409,7 @@ Write both clocks and the time zone again, as in 3.2. Last, still before the Sto
 python3 -I "$READER" inspect --export "$D/run-export.jsonl" --sample-a "$D/sample-A.json" --sample-b "$D/sample-B.json" --crash-before "$D/crash-before.txt" --crash-after "$D/crash-after.txt" --dumpsys-audio-before "$D/dumpsys-audio-before.txt" --dumpsys-audio "$D/dumpsys-audio.txt"
 ```
 
-It prints and exits as in 3.1b. If the line of the export or the crash file after the run reads `cannot read`, take that file again with its command above while the probe still plays, and run `inspect` again. Sample A and sample B, the crash baseline and the two dumps cannot be taken again: a new dump after the run is a new file, and the old one must not be read. If one of them reads `cannot read`, go on, and section 4 will say what it means. Copy only the `trace:` lines and the `cannot read` reasons to the dev.
+It prints and exits as in 3.1b. If the line of the export or the crash file after the run reads `cannot read`, take that file again with its command above while the probe still plays, and run `inspect` again. Sample A and sample B, the crash baseline and the two dumps cannot be taken again: a new dump after the run is a new file, and the old one must not be read. If one of them reads `cannot read`, go on, and section 4 will say what it means. Copy only the `trace:` lines, the `cannot read` reasons and, for a dump of form `unknown`, its `dump:` summary line to the dev.
 
 The reader checks that the export's header names the run of sample A, so a typing error in `RUN` cannot pass. Collect only the probe's own log lines: the full log of a personal phone holds other apps' data. `echo crash buffer read` must print, here and in 3.3: when the read fails, the crash file is empty and reads as 0 lines, which would pass that part of Survival, so take the file again. The filtered dumps hold only the probe's lines and the numbers of other players, never another app's name; section 4 still deletes them right after the reading. Keep the other files private; report only derived numbers. `logcat --pid` needs Android 7, which minSdk 24 guarantees.
 

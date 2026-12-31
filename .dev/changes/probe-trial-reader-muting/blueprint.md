@@ -47,7 +47,7 @@ Not changed here: `.dev/changes/probe-audio-service/criteria.json`, which stays 
 - **`dump --transport <n> --out <file> [--pid <pid of sample A>]`**:
   1. Refuses an `--out` that exists, before any adb call.
   2. Runs `adb -t <n> shell date '+%Y-%m-%d %H:%M:%S'`, then `adb -t <n> shell dumpsys audio`. Both stay in memory, decoded as UTF-8 with replacement.
-  3. Writes the filtered text (below) with mode `x`, and prints one summary line: the form, the kept and dropped counts per section.
+  3. Writes the filtered text (below) with mode `x`, and prints one summary line: the form, the kept and dropped counts per section. For `form: unknown` the line names how often each of the five required headings, the three optional lists, the Android 17 heading and `DUMP TIMEOUT` were found and, when the five are each there once, whether their order is wrong, in fixed words and numbers only (lead, 2026-12-31). The runner keeps that line, and it may be sent to the dev with the `trace:` lines.
 
   When adb fails or times out, nothing is written, and the reason is the step and the kind of error. `dump` never calls `adb devices`.
 - **`sample --transport <n>`** replaces `--target device`. `sample --target emulator` stays as it is.
