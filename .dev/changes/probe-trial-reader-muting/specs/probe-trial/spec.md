@@ -241,7 +241,7 @@ The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`y
 - the dropped counts;
 - whether a mute of the run is seen.
 
-The `trace:` lines are the ones that may be sent to the dev.
+The `trace:` lines, and the `dump:` summary line of a dump of form `unknown`, are the ones that may be sent to the dev. That summary line names how often each heading was found, in fixed words and numbers only.
 
 `trial.md` SHALL say what the first phone run decides:
 - `--hand-mute-seen yes` is typed only when the hand-mute report shows `run mute seen yes` with source `streamVolume`; otherwise the hour cannot give a pass.

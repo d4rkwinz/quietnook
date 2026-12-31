@@ -259,7 +259,7 @@ Its steps:
   - `trace: dropped <section> <n> run <k> mute <m>`;
   - `trace: run mute seen yes|no`.
 
-  Only `trace:` lines may be sent to the dev. The files stay on the Owner's Mac.
+  Only `trace:` lines, and the `dump:` summary line of a dump of form `unknown`, may be sent to the dev. The files stay on the Owner's Mac.
 - **What it decides**, stated in the guide in sentences the case looks for:
   - Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. Otherwise the hour cannot give a pass.
   - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, and the hand mute as a mute.
