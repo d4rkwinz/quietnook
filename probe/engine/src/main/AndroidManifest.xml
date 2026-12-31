@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- M0 probe engine. Every entry is listed in the change blueprint, section Manifest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+    <application>
+        <!-- Media3 finds its own session through a query limited to this package. -->
+        <service
+            android:name="quietnook.probe.engine.session.ProbeSessionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <!-- adb PLAY and STOP; DUMP is held by the adb shell. -->
+        <receiver
+            android:name="quietnook.probe.engine.command.ProbeCommandReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <!-- Status row and run export for adb shell content. -->
+        <provider
+            android:name="quietnook.probe.engine.export.ProbeExportProvider"
+            android:authorities="${applicationId}.probe"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

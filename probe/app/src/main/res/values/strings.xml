@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">QuietNook probe</string>
+    <string name="action_play">Play</string>
+    <string name="action_stop">Stop</string>
+    <string name="state_idle">Not started</string>
+    <string name="state_playing">Playing</string>
+    <string name="state_stopping">Stopping</string>
+    <string name="state_stopped">Stopped</string>
+    <string name="state_write_error">Stopped: audio output error</string>
+    <string name="status_counts">Frames: %1$d · Underruns: %2$s</string>
+    <string name="status_na">n/a</string>
+    <string name="status_run">Run %1$s</string>
+</resources>

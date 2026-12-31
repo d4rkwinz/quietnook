@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">QuietNook thử nghiệm</string>
+    <string name="action_play">Phát</string>
+    <string name="action_stop">Dừng</string>
+    <string name="state_idle">Chưa bắt đầu</string>
+    <string name="state_playing">Đang phát</string>
+    <string name="state_stopping">Đang dừng</string>
+    <string name="state_stopped">Đã dừng</string>
+    <string name="state_write_error">Đã dừng: lỗi đầu ra âm thanh</string>
+    <string name="status_counts">Khung: %1$d · Hụt bộ đệm: %2$s</string>
+    <string name="status_na">chưa có số liệu</string>
+    <string name="status_run">Lượt chạy %1$s</string>
+</resources>
