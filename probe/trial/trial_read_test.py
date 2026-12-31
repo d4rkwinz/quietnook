@@ -15,6 +15,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -657,11 +658,12 @@ class Cases(unittest.TestCase):
         self.assertEqual(lines[-1], "RUN: Pass")
         self.assertTrue(lines[0].startswith("Window"))
 
-    def test_good_run_below_sdk_37_reads_na_without_dumpsys(self):
-        r = self.check(export_text=text(run(sdk=36)), dumpsys=None)
-        self.expect(r, P)
+    def test_good_run_at_sdk_36_cannot_pass_hardening(self):
+        r = self.check(export_text=text(run(sdk=36)), dumpsys=None, heard_min20="yes", heard_min40="yes")
+        self.expect(r, C, Hardening=C)
         hard = [v for n, _, v in r.rows if n == "Hardening"][0]
-        self.assertIn("n/a", hard)
+        self.assertIn("not judged at SDK 36", hard)
+        self.assertFalse(any("n/a" in v for _, _, v in r.rows))
 
     # Killed and restarted
 
@@ -1472,8 +1474,9 @@ class Cases(unittest.TestCase):
     # Android below 10: fgs_type is -1, so Survival cannot pass and the reader says why
 
     def test_sdk_28_survival_cannot_pass(self):
-        r = self.check(export_text=text(edit(run(sdk=28), "state_sample", 0, 10**6, fgs_type=-1)), dumpsys=None, dumpsys_before=None)
-        self.expect(r, C, Survival=C)
+        r = self.check(export_text=text(edit(run(sdk=28), "state_sample", 0, 10**6, fgs_type=-1)), dumpsys=None, dumpsys_before=None,
+                       heard_min20="yes", heard_min40="yes")
+        self.expect(r, C, Survival=C, Hardening=C)
         self.assertIn("the trial needs Android 10 (SDK 29) or later; the device record says SDK 28", r.lines())
 
     # System clock: rtt 0.1 s at each sample, so u = 0.12 s
@@ -1527,21 +1530,22 @@ class Cases(unittest.TestCase):
     def sample_main(self, out, fail=False):
         calls = []
 
-        def fake(flag, *args):
-            calls.append((flag,) + args)
+        def fake(cmd):
+            flag, args = tuple(cmd[:2]), tuple(cmd[2:])
+            calls.append(flag + args)
             if fail and "content" in args:
                 raise subprocess.CalledProcessError(1, "adb")
             if args[:2] == ("shell", "cat"):
                 return "5100.25 9000.00\n"
             return "Row: 0 state=playing, run_id=" + RUN_A + ", pid=4242, elapsed_ns=12, run_elapsed_ns=7, frames_rendered=480, underruns=0, short_writes=0, fgs_type=2, events_dropped=0, commands_refused=0\n"
 
-        real = tr.adb
-        tr.adb = fake
+        real = tr.adb_run
+        tr.adb_run = fake
         try:
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = tr.main(["sample", "--target", "device", "--out", out])
+                code = tr.main(["sample", "--transport", "7", "--out", out])
         finally:
-            tr.adb = real
+            tr.adb_run = real
         return code, calls
 
     def test_sample_writes_its_file(self):
@@ -1551,7 +1555,8 @@ class Cases(unittest.TestCase):
             self.assertEqual(code, 0)
             data = json.load(open(out))
             self.assertEqual((data["target"], data["uptime_s"], data["status"]["frames_rendered"]), ("device", 5100.25, 480))
-            self.assertTrue(all(c[0] == "-d" for c in calls))
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(c[:2] == ("-t", "7") for c in calls))
 
     def test_failed_sample_leaves_no_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1651,6 +1656,689 @@ class Cases(unittest.TestCase):
         self.assertEqual(st["fgs_type"], 2)
         self.assertEqual(len(st), 11)
 
+    # Android 15 at SDK 35 (contract rev 2 of probe-trial-reader-muting)
+
+    def check35(self, after=None, before=None, **over):
+        """Read a run at SDK 35 (the short export unless one is given) with the two filtered dumps."""
+        args = dict(export_text=EXPORT35, sample_a=sample(T_A, pid=P35_PID), sample_b=sample(T_W0 + 215, pid=P35_PID),
+                    dumpsys=f35() if after is None else after, dumpsys_before=F35_BEFORE if before is None else before,
+                    hand_mute_seen="yes", heard_min20="yes", heard_min40="yes")
+        args.update(over)
+        r = self.check(**args)
+        # No reason quotes a kept line of a filtered file: each reason is fixed words and numbers.
+        printed = self.printed(r)
+        for t in (args["dumpsys"], args["dumpsys_before"]):
+            for x in (t or "").split("\n"):
+                if " piid:" in x or " uid:" in x or "uid/pid:" in x:
+                    self.assertNotIn(x, printed)
+        return r
+
+    def check35_long(self, **over):
+        return self.check35(**dict(dict(export_text=EXPORT35_LONG, sample_b=sample(T_B, pid=P35_PID), after=f35(phone=P35_PHONE_LONG)), **over))
+
+    def assert_fails35(self, raw, why):
+        r = self.check35(after=f35(raw))
+        self.assertEqual(self.rows(r)["Hardening"], F, (why, self.hardening(r)))
+        self.assertEqual(r.run, F, why)
+        return r
+
+    def test_sdk35_early_run_muted_by_volume_fails(self):
+        # Only the player line's mutedState shows the mute: no event line (so ignoring mutedState alone is caught).
+        raw = fail35()["mutedState streamVolume"]
+        self.assertNotIn("event:muted", raw)
+        r = self.assert_fails35(raw, "mutedState")
+        self.assertIn("the run's player 103 has mutedState streamVolume", self.hardening(r))
+
+    def test_sdk35_early_run_muted_by_appops_fails(self):
+        r = self.assert_fails35(fail35()["mutedState appOps, source appOps"], "appOps")
+        self.assertIn("mutedState appOps", self.hardening(r))
+
+    def test_sdk35_early_mute_event_before_unmute_fails(self):
+        # Only the events show the mute: the player line says none now (so ignoring the events alone is caught).
+        raw = fail35()["source streamVolume then none"]
+        self.assertIn("mutedState:none ", raw)
+        r = self.assert_fails35(raw, "events")
+        self.assertIn("a mute event of the run's player 103, source streamVolume", self.hardening(r))
+
+    def test_sdk35_early_call_muting_of_run_fails(self):
+        self.assertIn("call: muting of the run's player 103", self.hardening(self.assert_fails35(fail35()["call: muting"], "call")))
+
+    def test_sdk35_early_banned_run_uid_fails(self):
+        self.assertIn("the run's uid 10207 in banned uids", self.hardening(self.assert_fails35(fail35()["banned uid"], "banned")))
+        base = P35_SYS_STARTS + [start35()] + events35()
+        self.assert_fails35(a15(activity=base + ["12-31 09:34:00:000 banning uid:10207"]), "banning uid")
+
+    def test_sdk35_early_refused_start_of_run_fails(self):
+        self.assert_fails35(fail35()["refused start"], "refused start")
+
+    def test_sdk35_early_run_piid_in_call_ring_list_fails(self):
+        self.assertIn("in muted player piids due to call/ring", self.hardening(self.assert_fails35(fail35()["call/ring list"], "call/ring")))
+
+    def test_sdk35_early_run_piid_in_faded_out_list_fails(self):
+        self.assertIn("in faded out players", self.hardening(self.assert_fails35(fail35()["faded out list"], "faded")))
+
+    def test_sdk35_early_run_piid_awaiting_device_fails(self):
+        self.assertIn("awaiting device connection", self.hardening(self.assert_fails35(fail35()["awaiting list"], "awaiting")))
+
+    def test_sdk35_early_fading_out_of_run_fails(self):
+        self.assertIn("fading out of the run's player 103", self.hardening(self.assert_fails35(fail35()["fading out"], "fading out")))
+
+    def test_sdk35_unknown_mute_word_of_run_fails(self):
+        for name in ("unknown mutedState word", "unknown source word"):
+            r = self.assert_fails35(fail35()[name], name)
+            self.assertIn("(unknown)", self.hardening(r))
+            self.assertNotIn("samsungMute", self.printed(r))
+
+    def test_sdk35_late_run_muted_by_op_play_audio_fails(self):
+        raw = fail35()["late mutedState opPlayAudio"]
+        self.assertIn("deviceIds:[2]", raw)
+        r = self.assert_fails35(raw, "late")
+        self.assertIn("form late", self.hardening(r))
+        self.assertIn("mutedState opPlayAudio", self.hardening(r))
+
+    def assert_cant35(self, r, why, reason=None):
+        self.assertEqual(self.rows(r)["Hardening"], C, (why, self.hardening(r)))
+        self.assertNotEqual(r.run, P, why)
+        self.assertNotIn("n/a", self.hardening(r))
+        if reason:
+            self.assertIn(reason, self.hardening(r), why)
+
+    def test_sdk35_unknown_form_cannot_pass(self):
+        for why, raw in (("Android 17 dump", dump()), ("cut short", a15().replace("  allowed capture policies:", "*** SERVICE 'audio' DUMP TIMEOUT (10000ms) EXPIRED ***")),
+                         ("empty", ""), ("Android 17 heading in an Android 15 dump", a15().replace("Audio routes:", "## Hardening enforcement\nAudio routes:"))):
+            after = f35(raw)
+            self.assertEqual(after, "QN filtered dumpsys audio 1\nphone time: %s\nform: unknown\n" % P35_PHONE, why)
+            self.assert_cant35(self.check35(after=after), why, "form unknown")
+            self.assert_cant35(self.check35(before=tr.filter_dump(raw, P35_BEFORE_TIME, None)), why, "form unknown")
+
+    def test_sdk35_headings_out_of_order_cannot_pass(self):
+        lines = a15().split("\n")
+        i, j = lines.index("  players:"), lines.index("Events log: Hardening enforcement")
+        lines[i], lines[j] = lines[j], lines[i]
+        self.assert_cant35(self.check35(after=f35("\n".join(lines))), "players before hardening", "form unknown")
+        lines = a15().split("\n")
+        i, j = lines.index("  players:"), lines.index("  banned uids:")
+        lines[i], lines[j] = lines[j], lines[i]
+        self.assert_cant35(self.check35(after=f35("\n".join(lines))), "banned before players", "form unknown")
+        # The three other lists are read where they are, between players: and the activity log.
+        lines = a15().split("\n")
+        i, j = lines.index("  banned uids:"), lines.index("  muted players (piids) awaiting device connection:")
+        lines[i], lines[j] = lines[j], lines[i]
+        self.assertEqual(self.rows(self.check35(after=f35("\n".join(lines))))["Hardening"], P)
+
+    def test_sdk35_no_end_marker_cannot_pass(self):
+        self.assert_cant35(self.check35(after=f35(a15().replace("  allowed capture policies:\n", ""))), "no end marker", "form unknown")
+
+    def test_sdk35_one_dump_missing_cannot_pass(self):
+        self.assert_cant35(self.check35(before=""), "before missing", "before the install: missing or empty")
+        self.assert_cant35(self.check35(after=""), "after missing", "after the run: missing or empty")
+        r = self.check(export_text=EXPORT35, sample_a=sample(T_A, pid=P35_PID), sample_b=sample(T_W0 + 215, pid=P35_PID), dumpsys=None, dumpsys_before=None,
+                       hand_mute_seen="yes", heard_min20="yes", heard_min40="yes")
+        self.assert_cant35(r, "neither", "missing or empty")
+
+    def test_sdk35_raw_dump_cannot_pass(self):
+        self.assert_cant35(self.check35(after=a15()), "raw after", "not a filtered file")
+        self.assert_cant35(self.check35(before=A15_BEFORE), "raw before", "not a filtered file")
+        self.assert_cant35(self.check35(after=f35().replace("dropped: players 0", "dropped: players x")), "a broken filtered file", "line 5 of the filtered file")
+
+    def test_sdk35_no_run_player_cannot_pass(self):
+        self.assert_cant35(self.check35(after=f35(a15(players=P35_SYS))), "no run player", "lists no player of the run's process")
+        self.assert_cant35(self.check35(after=f35(pid=None)), "dump without --pid", "lists no player of the run's process")
+
+    def test_sdk35_swapped_files_cannot_pass(self):
+        r = self.check35(after=f35(phone=P35_PHONE), before=tr.filter_dump(a15(), P35_BEFORE_TIME, None))
+        self.assert_cant35(r, "swapped", "already shows pid 4302")
+
+    def test_sdk35_run_start_pushed_out_cannot_pass(self):
+        r = self.check35(after=f35(a15(activity=P35_SYS_STARTS + events35()[1:])))
+        self.assert_cant35(r, "pushed out", "no longer holds the start of player 103")
+
+    def test_sdk35_without_phone_time_cannot_pass(self):
+        for phone in (None, "", "Thu Dec 31 09:36:30 +07 2026", "2026-13-31 09:36:30"):
+            after = f35(phone=phone)
+            self.assertIn("\nphone time: unknown\n", after)
+            self.assert_cant35(self.check35(after=after), phone, "has no phone time")
+
+    def test_sdk35_dump_taken_early_cannot_pass(self):
+        self.assert_cant35(self.check35(after=f35(phone=P35_PHONE_EARLY)), "early", "taken before the window ended")
+        self.assertEqual(self.rows(self.check35(after=f35(phone="2026-12-31 09:36:13")))["Hardening"], P)  # 309.1 s, the bound is 309.0 s
+        self.assert_cant35(self.check35(after=f35(phone="2026-12-31 09:36:11")), "just early", "taken before the window ended")
+
+    def test_sdk35_unread_player_line_cannot_pass(self):
+        odd = "  AudioPlaybackConfiguration piid:150 type:samsung.SecPlayer u/pid:1041/2210 state:started"
+        after = f35(a15(players=P35_SYS + [p35(), odd]))
+        self.assertIn("dropped: players 1 of the run 0 about a mute 0 unread 1", after)
+        self.assert_cant35(self.check35(after=after), "unread player", "unread lines in players")
+
+    def test_sdk35_unread_list_line_cannot_pass(self):
+        for why, raw in (("banned", a15(banned=" 10123(com.example.private.healthapp)")), ("call/ring", a15(callring=" one")),
+                         ("awaiting", a15(awaiting=" 1O3")), ("faded", a15(faded=["\t uid:10300 piid 7"])),
+                         ("faded heading gone", a15().replace("  faded out players piids:\n", ""))):
+            r = self.check35(after=f35(raw))
+            self.assert_cant35(r, why, "unread lines in")
+            self.assertNotIn("healthapp", self.printed(r))
+
+    def test_sdk35_dropped_run_line_about_a_mute_cannot_pass(self):
+        base = P35_SYS_STARTS + [start35()] + events35()
+        for line in ("12-31 09:34:00:000 player piid:103 event:muted updated", "12-31 09:34:00:000 player piid:103 MUTED by SecAudio",
+                     "12-31 09:34:00:000 sec: banned uid 10207 for policy", "12-31 09:34:00:000 FADE player 103 to 0"):
+            after = f35(a15(activity=base + [line]))
+            self.assertRegex(after, r"dropped: activity \d+ of the run \d+ about a mute 1 unread 0")
+            self.assert_cant35(self.check35(after=after), line, "lines of the run about a mute, a ban or a fade, in activity")
+
+    def test_sdk35_hardening_line_of_run_cannot_pass(self):
+        after = f35(a15(hardening=[FOCUS_RUN]))
+        self.assertIn("12-31 09:20:00:000 focus denied uid:10207 (run)", after)
+        self.assert_cant35(self.check35(after=after), "new hardening line", "1 new hardening lines of the run's uid")
+
+    def test_sdk35_without_hand_mute_evidence_cannot_pass(self):
+        for seen in (None, "no"):
+            self.assert_cant35(self.check35(hand_mute_seen=seen), seen, "--hand-mute-seen %s" % (seen or "missing"))
+
+    def test_other_sdks_below_37_cannot_pass(self):
+        recs = run(w1=T_W0 + 200, t_b=T_W0 + 215)
+        for sdk in (36, 34, 29, 24, None):
+            export = text([dict(x, sdk=sdk) if x.get("k") == "device" else x for x in recs if sdk is not None or x.get("k") != "device"])
+            for dumps in (dict(dumpsys=None, dumpsys_before=None), dict(dumpsys=f35(), dumpsys_before=F35_BEFORE), dict(dumpsys=dump(OTHER_LINE), dumpsys_before=BEFORE)):
+                r = self.check(export_text=export, sample_a=sample(T_A, pid=P35_PID), sample_b=sample(T_W0 + 215, pid=P35_PID), hand_mute_seen="yes",
+                               heard_min20="yes", heard_min40="yes", **dumps)
+                self.assertEqual(self.rows(r)["Hardening"], C, sdk)
+                self.assertIn("no device record" if sdk is None else "not judged at SDK %d" % sdk, self.hardening(r))
+                self.assertFalse([v for _, _, v in r.rows if "n/a" in v], sdk)
+
+    def test_sdk35_early_unmuted_run_passes(self):
+        after = f35(phone=P35_PHONE_LONG)
+        self.assertIn("  portId: 15 piid: 103", a15())
+        self.assertIn("\n12-31 09:26:44:103 BT profile", a15())
+        self.assertIn("form: android15", F35_BEFORE)
+        self.assertNotIn("AudioPlaybackConfiguration", F35_BEFORE)
+        r = self.check35_long(after=after)
+        self.expect(r, P)
+        self.assertIn("SDK 35, form early, run player piid 103, 0 mute traces of the run", self.hardening(r))
+
+    def test_sdk35_early_unmuted_run_passes_with_real_before_dump(self):
+        self.assertIn("AudioPlaybackConfiguration piid:95 u/pid:10179/962", F35_BEFORE_REAL)
+        self.assertEqual(self.rows(self.check35(before=F35_BEFORE_REAL))["Hardening"], P)
+
+    def test_sdk35_old_hardening_line_of_run_passes(self):
+        before = tr.filter_dump(a15(players=[], activity=[], hardening=[FOCUS_RUN], time="9:30:58 AM"), P35_BEFORE_TIME, None)
+        self.assertEqual(self.rows(self.check35(after=f35(a15(hardening=[FOCUS_RUN])), before=before))["Hardening"], P)
+
+    def test_sdk35_late_unmuted_run_passes(self):
+        raw = a15(players=[x.replace("deviceId:0", "deviceIds:[0]") for x in P35_SYS] + [p35(late=True)], activity=P35_SYS_STARTS + [start35(late=True)] + events35(), late=True)
+        after = f35(raw)
+        self.assertIn("form: late", after)
+        self.assertIn("form: late", F35_BEFORE_LATE)
+        r = self.check35(after=after, before=F35_BEFORE_LATE)
+        self.assertEqual(self.rows(r)["Hardening"], P, self.hardening(r))
+
+    # SDK 37 keeps its rules
+
+    def test_sdk37_does_not_read_the_sdk35_lists(self):
+        after = dump(OTHER_LINE).replace("\n  banned uids:", "\n  muted player piids due to call/ring: 103\n\n  faded out players piids:\n\t uid:10231 piids:piid: 103 Volume shaper: x\n\n  banned uids:")
+        self.assertIn("call/ring: 103", after)
+        self.expect(self.check(dumpsys=after), P)
+        self.expect(self.check(dumpsys=after, hand_mute_seen="no"), P)
+
+    def test_sdk37_hardening_ignores_hand_mute_seen(self):
+        for seen in (None, "no", "yes"):
+            r = self.check(hand_mute_seen=seen)
+            self.expect(r, P)
+        self.assertEqual(self.hardening(self.check(hand_mute_seen="no")), self.hardening(self.check()))
+
+    # The filter and the dump command (main dump with a stub adb)
+
+    def dump_main(self, d, raws, pid=4302, out="dump.txt", **fake):  # 4302: P35_PID, the run's process in the qn-probe-35 dumps
+        stub = FakeAdb(dumps=list(raws), **fake)
+        real = tr.adb_run
+        tr.adb_run = stub
+        path = os.path.join(d, out)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                code = tr.main(["dump", "--transport", "7", "--out", path] + (["--pid", str(pid)] if pid is not None else []))
+        finally:
+            tr.adb_run = real
+        return code, path, o.getvalue() + e.getvalue(), stub.calls
+
+    NAMES = ("com.example.private.healthapp", "ZaloChat", "Jane's AirPods", "00:11:22:33:44:55")
+
+    def leaky(self):
+        """A raw dump after the run with the four names planted on every kind of line."""
+        h, z, a, m = self.NAMES
+        players = [P35_SYS[0].replace("tags=", "tags=" + h), p35(piid=150, uid=10300, pid=7000, tags=z + " " + a), p35(tags=m)]
+        activity = (P35_SYS_STARTS + [start35(), start35(piid=150, uid=10300, pid=7000, late=True, package=h), start35(piid=151, uid=10301, pid=7001).replace("tags=", "tags=" + z)]
+                    + events35() + ["12-31 09:33:00:000 player piid:150 new AudioAttributes:AudioAttributes: usage=USAGE_MEDIA tags=%s %s" % (a, m)])
+        hardening = ["12-31 09:20:00:000 Focus request DENIED for uid:10300 clientId:android.media.AudioManager@1%s req:1 procState:2" % h]
+        return a15(players=players, activity=activity, hardening=hardening, banned=" 10123(%s)" % h, callring=" " + z, awaiting=" " + a,
+                   faded=["\t uid:10300 piids:piid: 150 Volume shaper: %s" % m], outside=["Audio routes of %s: %s %s" % (h, a, m)]).replace(
+                       "  mBluetoothName=null", "  mBluetoothName=%s %s" % (a, m))
+
+    def test_dump_keeps_no_other_app_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, path, out, _ = self.dump_main(d, [self.leaky()])
+            self.assertEqual(code, 0, out)
+            body = open(path).read()
+            for name in self.NAMES + ("Zalo", "AirPods", "healthapp", "SoundPool", "AudioAttributes", "tags="):
+                self.assertNotIn(name, body)
+                self.assertNotIn(name, out)
+            self.assertIn("AudioPlaybackConfiguration piid:150 u/pid:10300/7000\n", body)
+            self.assertIn("12-31 09:31:03:853 new player piid:150 uid/pid:10300/7000\n", body)
+
+    def test_dump_outputs_name_no_other_app(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, path, out, _ = self.dump_main(d, [self.leaky()])
+            self.assertEqual(code, 0, out)
+            self.assertTrue(out.startswith("dump: form early; "), out)
+            _, _, failed, _ = self.dump_main(d, [self.leaky()], out="failed.txt", fail="dumpsys audio",
+                                             error=RuntimeError("%s %s: %s" % (self.NAMES[0], self.NAMES[2], SERIAL)))
+            self.assertIn("dump stopped at dumpsys: adb failed", failed)
+            paths = self.files(d, e=EXPORT35, a=json.dumps(sample(T_A, pid=P35_PID)), b=json.dumps(sample(T_W0 + 215, pid=P35_PID)), x=F35_BEFORE, y=open(path).read())
+            with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                tr.main(["read"] + paths + ["--hand-mute-seen", "yes", "--heard-min20", "yes", "--heard-min40", "yes"])
+                tr.main(["inspect"] + paths)
+            printed = out + failed + o.getvalue() + e.getvalue()
+            for name in self.NAMES + ("Zalo", "AirPods", "healthapp", SERIAL):
+                self.assertNotIn(name, printed)
+            self.assertIn("trace: form early", printed)
+
+    def test_dump_rebuilds_kept_lines_from_their_parts(self):
+        extra = p35(tags="FLAG_SECURE extra words mutedState:appOps").replace("(not", "")
+        raw = a15(players=["(not logged)" + extra], activity=P35_SYS_STARTS + [start35(late=True, package="com.example.private.healthapp")] + events35())
+        after = f35(raw)
+        self.assertIn("\nAudioPlaybackConfiguration piid:103 u/pid:10207/4302 state:started mutedState:none\n", after)
+        self.assertIn("\n12-31 09:31:03:853 new player piid:103 uid/pid:10207/4302\n", after)
+        self.assertNotIn("FLAG_SECURE", after)
+        self.assertNotIn("appOps", after)
+        self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
+
+    def test_dump_keeps_every_sdk35_mute_trace(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n, (name, raw) in enumerate(sorted(fail35().items())):
+                code, path, out, _ = self.dump_main(d, [raw], out="d%d.txt" % n)
+                self.assertEqual(code, 0, (name, out))
+                r = self.check35(after=open(path).read())
+                self.assertEqual(self.rows(r)["Hardening"], F, (name, self.hardening(r)))
+
+    def test_dump_drops_and_counts_an_unknown_line(self):
+        base = P35_SYS_STARTS + [start35()] + events35()
+        after = f35(a15(activity=base + ["12-31 09:34:00:000 player piid:103 SecMute policy:ZaloChat"], hardening=["12-31 09:20:00:000 vendor focus hold for uid:10300 ZaloChat"]))
+        self.assertNotIn("SecMute", after)
+        self.assertNotIn("ZaloChat", after)
+        self.assertIn("dropped: hardening 1 of the run 0 about a mute 0 unread 0\n", after)
+        self.assertIn("dropped: activity 3 of the run 3 about a mute 1 unread 0\n", after)  # port map, format update and the unknown line
+
+    def test_dump_run_numbers_skip_the_log_time(self):
+        base = P35_SYS_STARTS + [start35()] + events35()
+        after = f35(a15(activity=base + ["12-31 09:26:44:103 player piid:95 event:muted updated"]))
+        self.assertIn("dropped: activity 3 of the run 2 about a mute 0 unread 0\n", after)
+        self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
+
+    def test_dump_lines_outside_read_sections_never_block(self):
+        outside = ["12-31 09:34:00:000 stream muted for uid 10207 pid 4302 piid 103", "  banned uid list of the vendor: 10207"]
+        plain = f35()
+        after = f35(a15(outside=outside))
+        n = int(re.search(r"dropped: outside (\d+)", plain).group(1))
+        self.assertIn("dropped: outside %d\n" % (n + 2), after)
+        self.assertEqual(after.replace("dropped: outside %d" % (n + 2), "dropped: outside %d" % n), plain)
+        self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
+
+    def test_dump_keeps_blank_lines_between_sections(self):
+        after = f35(a15().replace("\n\n", "\n\n\n"))
+        self.assertEqual(after, f35())
+        body = after.split("\n")
+        heads = [i for i, x in enumerate(body) if x in tr.SECTION_HEADING.values()]
+        self.assertEqual(len(heads), 7)
+        for i in heads:
+            self.assertEqual(body[i - 1], "", i)
+            self.assertNotEqual(body[i - 2], "", i)
+        self.assertEqual(body[-2:], ["", ""])
+        for s in tr.SECTIONS:
+            self.assertIn("dropped: %s " % s, after)
+        self.assertIn("dropped: players 0 of the run 0 about a mute 0 unread 0\n", after)
+
+    def test_dump_replaces_bad_bytes(self):
+        base = P35_SYS_STARTS + [start35()] + events35()
+        raw = a15(activity=base + [muted35("stream\udcffVolume"), "12-31 09:34:01:000 player piid:103 event:pau\udcffsed"])
+        data = raw.encode("utf-8", "surrogateescape")
+        self.assertIn(b"\xff", data)
+        real = tr.subprocess.run
+
+        def fake_run(cmd, **kw):
+            out = data if cmd[-2:] == ["dumpsys", "audio"] else b"2026-12-31 09:36:30\n"
+            return subprocess.CompletedProcess(cmd, 0, out, None)
+
+        tr.subprocess.run = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "d.txt")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(tr.main(["dump", "--transport", "7", "--out", path, "--pid", str(P35_PID)]), 0)
+                after = open(path).read()
+        finally:
+            tr.subprocess.run = real
+        self.assertNotIn("\ufffd", after)
+        self.assertIn("source:(unknown)", after)
+        self.assertIn("dropped: activity 3 of the run 3 about a mute 0 unread 0\n", after)
+        self.assertEqual(self.rows(self.check35(after=after))["Hardening"], F)
+
+    def test_dump_writes_only_the_header_for_an_unknown_form(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, path, out, _ = self.dump_main(d, [dump(OTHER_LINE)])
+            self.assertEqual(code, 0)
+            self.assertEqual(open(path).read(), "QN filtered dumpsys audio 1\nphone time: 2026-12-31 09:36:30\nform: unknown\n")
+            self.assertIn("form unknown", out)
+
+    def test_dump_writes_only_the_filtered_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, path, out, calls = self.dump_main(d, [a15()])
+            self.assertEqual(code, 0)
+            self.assertEqual(os.listdir(d), ["dump.txt"])
+            self.assertEqual(open(path).read(), f35())
+            self.assertEqual(calls, [["-t", "7", "shell", "date '+%Y-%m-%d %H:%M:%S'"], ["-t", "7", "shell", "dumpsys", "audio"]])
+
+    def test_dump_refuses_an_existing_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "dump.txt"), "w") as f:
+                f.write("older\n")
+            code, path, out, calls = self.dump_main(d, [a15()])
+            self.assertEqual((code, calls), (3, []))
+            self.assertEqual(open(path).read(), "older\n")
+
+    def test_dump_leaves_no_file_when_adb_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            for where, step in (("date", "date"), ("dumpsys audio", "dumpsys")):
+                code, path, out, calls = self.dump_main(d, [a15()], fail=where)
+                self.assertEqual(code, 3)
+                self.assertIn("dump stopped at %s: adb failed" % step, out)
+                self.assertEqual(os.listdir(d), [])
+                self.assertNotIn(["devices", "-l"], calls)
+
+    # Reaching the phone by its transport id (pick, sample, dump)
+
+    def tool(self, argv, stub, clock=(10**12,)):
+        """Run main with adb_run and the Mac's clock replaced; returns the exit code and stdout, stderr."""
+        ticks = list(clock)
+        real_adb, real_clock = tr.adb_run, tr.mac_ns
+        tr.adb_run = stub
+        tr.mac_ns = lambda: ticks.pop(0) if len(ticks) > 1 else ticks[0]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                code = tr.main(argv)
+        finally:
+            tr.adb_run, tr.mac_ns = real_adb, real_clock
+        return code, o.getvalue(), e.getvalue()
+
+    PICK = ["pick", "--model", "Phone 9", "--sdk", "35"]
+
+    def test_pick_needs_exactly_one_authorised_usb_phone(self):
+        phone = LISTING.split("\n")[1]
+        wifi = "adb-%s-abc._adb-tls-connect._tcp device product:p3s model:Phone_9 device:p3s transport_id:9" % SERIAL
+        cases = {
+            "no entry": "List of devices attached\n\n",
+            "phone and emulator": "List of devices attached\n%s\n%s\n" % (phone, EMULATOR_ENTRY),
+            "phone and Wi-Fi": "List of devices attached\n%s\n%s\n" % (phone, wifi),
+            "two phones": "List of devices attached\n%s\n%s\n" % (phone, phone.replace("transport_id:7", "transport_id:8").replace(SERIAL, "R5CT90ZZZZZ")),
+            "unauthorised": "List of devices attached\n%s unauthorized usb:1-1 transport_id:7\n" % SERIAL,
+            "offline": "List of devices attached\n%s offline usb:1-1 transport_id:7\n" % SERIAL,
+            "no transport id": "List of devices attached\n%s device usb:1-1 product:p3s model:Phone_9\n" % SERIAL,
+            "only an emulator": "List of devices attached\n%s\n" % EMULATOR_ENTRY,
+            "only Wi-Fi": "List of devices attached\n%s\n" % wifi,
+        }
+        for why, listing in cases.items():
+            stub = FakeAdb(listing=listing)
+            code, out, err = self.tool(self.PICK, stub)
+            self.assertEqual((code, out), (3, ""), why)
+            self.assertEqual(stub.calls, [["devices", "-l"]], why)
+            self.assertNotIn(SERIAL, err)
+        stub = FakeAdb()
+        self.assertEqual(self.tool(self.PICK, stub)[:2], (0, "7\n"))
+        self.assertEqual(stub.calls, [["devices", "-l"], ["-t", "7", "shell", "getprop", "ro.product.model"], ["-t", "7", "shell", "getprop", "ro.build.version.sdk"]])
+
+    def test_pick_checks_model_and_sdk(self):
+        for why, stub, reason in (("model", FakeAdb(model="Phone 8"), "model differs"), ("sdk", FakeAdb(sdk="36"), "SDK differs")):
+            code, out, err = self.tool(self.PICK, stub)
+            self.assertEqual((code, out), (3, ""), why)
+            self.assertIn(reason, err)
+            self.assertNotIn("Phone 8", err)
+
+    def record_then_compare(self, later, clock=(10**12, 10**12 + 2 * 10**7, 10**12 + 100 * 10**9, 10**12 + 100 * 10**9 + 2 * 10**7)):
+        with tempfile.TemporaryDirectory() as d:
+            start = os.path.join(d, "pick-start.json")
+            stub = FakeAdb(uptimes=("5000.00 9000.00",))
+            code, out, _ = self.tool(self.PICK + ["--transport", "7", "--record", start], stub, clock=clock[:2])
+            self.assertEqual((code, out), (0, "7\n"))
+            body = open(start).read()
+            self.assertEqual(json.loads(body), {"last_update_time": "2026-12-31 09:30:30", "boot_count": 12, "uptime_s": 5000.0, "mac_ns": 10**12 + 10**7})
+            for secret in (SERIAL, "Phone 9", "Phone_9", "p3s"):
+                self.assertNotIn(secret, body)
+            self.assertNotIn(["devices", "-l"], stub.calls)
+            stub = later()
+            return self.tool(self.PICK + ["--compare", start], stub, clock=clock[2:]) + (stub,)
+
+    def test_pick_compare_same_install_and_no_restart_passes(self):
+        listing = LISTING.replace("transport_id:7", "transport_id:12")
+        code, out, err, stub = self.record_then_compare(lambda: FakeAdb(listing=listing, uptimes=("5100.00 9100.00",)))
+        self.assertEqual((code, out, err), (0, "12\n", ""))
+        self.assertTrue(all(c == ["devices", "-l"] or c[:2] == ["-t", "12"] for c in stub.calls))
+        code, out, _, _ = self.record_then_compare(lambda: FakeAdb(listing=listing, uptimes=("5104.50 9100.00",)))
+        self.assertEqual((code, out), (0, "12\n"))
+
+    def assert_compare_stops(self, later, reason):
+        code, out, err, _ = self.record_then_compare(later)
+        self.assertEqual((code, out), (3, ""), reason)
+        self.assertIn(reason, err)
+
+    def test_pick_compare_refuses_another_install(self):
+        self.assert_compare_stops(lambda: FakeAdb(uptimes=("5100.00 1.00",), package=PACKAGE_INFO.replace("09:30:30\n    first", "09:41:07\n    first")), "another install")
+
+    def test_pick_compare_refuses_a_missing_probe(self):
+        self.assert_compare_stops(lambda: FakeAdb(uptimes=("5100.00 1.00",), package="Unable to find package: %s\n" % PKG), "probe missing")
+
+    def test_pick_compare_refuses_another_boot_count(self):
+        self.assert_compare_stops(lambda: FakeAdb(uptimes=("5100.00 1.00",), boot="13"), "another boot count")
+
+    def test_pick_compare_refuses_an_uptime_that_did_not_grow(self):
+        for uptime in ("95.00 1.00", "5050.00 1.00", "5094.90 1.00", "5105.10 1.00"):
+            self.assert_compare_stops(lambda: FakeAdb(uptimes=(uptime,)), "the uptime did not grow with the Mac's time")
+
+    def test_adb_calls_use_transport_id_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            stubs = [FakeAdb(), FakeAdb(), FakeAdb(dumps=[a15()])]
+            self.assertEqual(self.tool(self.PICK, stubs[0])[0], 0)
+            self.assertEqual(self.tool(["sample", "--transport", "7", "--out", os.path.join(d, "a.json")], stubs[1])[0], 0)
+            self.assertEqual(self.tool(["dump", "--transport", "7", "--out", os.path.join(d, "x.txt"), "--pid", "4302"], stubs[2])[0], 0)
+            start = os.path.join(d, "s.json")
+            stubs.append(FakeAdb())
+            self.assertEqual(self.tool(self.PICK + ["--transport", "7", "--record", start], stubs[-1])[0], 0)
+            stubs.append(FakeAdb())
+            self.assertEqual(self.tool(self.PICK + ["--compare", start], stubs[-1])[0], 0)
+        calls = [c for s in stubs for c in s.calls]
+        self.assertTrue(calls)
+        for c in calls:
+            self.assertTrue(c == ["devices", "-l"] or (c[0] == "-t" and c[1].isdigit()), c)
+            self.assertNotIn("-d", c)
+            self.assertNotIn("-s", c)
+        source = pathlib.Path(tr.__file__).read_text()
+        for word in ('"-d"', "'-d'", '"-s"', "'-s'", "adb -d", "adb -s"):
+            self.assertNotIn(word, source)
+
+    def test_lost_connection_stops_without_looking_for_a_device(self):
+        with tempfile.TemporaryDirectory() as d:
+            for argv, where, step in ((["sample", "--transport", "7"], "cat /proc/uptime", "uptime"), (["sample", "--transport", "7"], "content query", "status"),
+                                      (["dump", "--transport", "7", "--pid", "4302"], "date", "date"), (["dump", "--transport", "7", "--pid", "4302"], "dumpsys audio", "dumpsys")):
+                for error in (None, subprocess.TimeoutExpired(["adb", "-s", SERIAL], 120), OSError("adb: %s" % SERIAL)):
+                    stub = FakeAdb(dumps=[a15()], fail=where, error=error)
+                    out = os.path.join(d, "out.txt")
+                    code, printed, err = self.tool(argv + ["--out", out], stub)
+                    self.assertEqual(code, 3)
+                    self.assertEqual(printed, "")
+                    self.assertEqual(err, "trial_read: %s stopped at %s: adb failed\n" % (argv[0], step))
+                    self.assertNotIn(["devices", "-l"], stub.calls)
+                    self.assertFalse(os.path.lexists(out))
+
+    def test_serial_is_never_printed_or_written(self):
+        printed = []
+        with tempfile.TemporaryDirectory() as d:
+            planted = "List of devices attached\n%s\n%s device usb:2-1 transport_id:8\n" % (LISTING.split("\n")[1], SERIAL)
+            for argv, stub in ((self.PICK, FakeAdb(listing=planted)), (self.PICK, FakeAdb(fail="getprop")),
+                               (self.PICK, FakeAdb(fail="getprop", error=RuntimeError("device %s offline" % SERIAL))),
+                               (["sample", "--transport", "7", "--out", os.path.join(d, "a.json")], FakeAdb(fail="content", error=ValueError(SERIAL))),
+                               (["sample", "--transport", "7", "--out", os.path.join(d, "a2.json")], FakeAdb()),
+                               (["dump", "--transport", "7", "--out", os.path.join(d, "x.txt"), "--pid", "4302"], FakeAdb(dumps=[a15()])),
+                               (["dump", "--transport", "7", "--out", os.path.join(d, "y.txt")], FakeAdb(fail="dumpsys", error=tr.Stop(SERIAL)))):
+                printed.extend(self.tool(argv, stub)[1:])
+            real = tr.subprocess.run
+
+            def failing(cmd, **kw):
+                return subprocess.CompletedProcess(cmd, 1, ("error: device '%s' not found" % SERIAL).encode(), None)
+
+            tr.subprocess.run = failing
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                    self.assertEqual(tr.main(self.PICK), 3)
+                printed += [o.getvalue(), e.getvalue()]
+            finally:
+                tr.subprocess.run = real
+            paths = self.files(d, e=EXPORT35, a=open(os.path.join(d, "a2.json")).read(), b=json.dumps(sample(T_W0 + 215, pid=P35_PID)), x=F35_BEFORE, y=open(os.path.join(d, "x.txt")).read())
+            with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                tr.main(["read"] + paths)
+                tr.main(["inspect"] + paths)
+            printed += [o.getvalue(), e.getvalue()]
+            files = "".join(open(os.path.join(d, n), errors="replace").read() for n in os.listdir(d))
+        self.assertIn("devices: more than one device", "".join(printed))
+        self.assertNotIn(SERIAL, "".join(printed))
+        self.assertNotIn(SERIAL, files)
+
+    # Heard during the hour
+
+    def heard(self, sdk, **over):
+        export = EXPORT35 if sdk == 35 else text(run(w1=T_W0 + 200, t_b=T_W0 + 215))
+        args = dict(export_text=export, sample_a=sample(T_A, pid=P35_PID), sample_b=sample(T_W0 + 215, pid=P35_PID), dumpsys=f35(), dumpsys_before=F35_BEFORE,
+                    hand_mute_seen="yes", heard_min20="yes", heard_min40="yes")
+        args.update(over)
+        return self.rows(self.check(**args))["Heard"]
+
+    def test_heard_no_during_the_hour_fails_at_every_sdk(self):
+        for sdk in (35, 37):
+            for state in ("playing", "stopped"):
+                for key in ("heard_min20", "heard_min40"):
+                    over = {key: "no", "sample_a": sample(T_A, pid=P35_PID, state=state), "sample_b": sample(T_W0 + 215, pid=P35_PID, state=state)}
+                    self.assertEqual(self.heard(sdk, **over), F, (sdk, state, key))
+            # The old rule keeps its condition on the status.
+            self.assertEqual(self.heard(sdk, heard_after="no", sample_b=sample(T_W0 + 215, pid=P35_PID, state="stopped")), C, sdk)
+
+    def test_heard_missing_during_the_hour_below_37_cannot_pass(self):
+        for key in ("heard_min20", "heard_min40"):
+            self.assertEqual(self.heard(35, **{key: None}), C, key)
+        self.assertEqual(self.heard(35), P)
+
+    def test_heard_missing_during_the_hour_at_37_changes_nothing(self):
+        r = self.check(heard_min20=None, heard_min40=None)
+        self.expect(r, P)
+        self.assertEqual([v for n, _, v in r.rows if n == "Heard"], ["before yes, after yes"])
+        self.assertEqual(self.heard(37, heard_min20=None, heard_min40=None), P)
+
+    def test_heard_during_bad_value_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = self.files(d)
+            for flag in ("--heard-min20", "--heard-min40", "--hand-mute-seen"):
+                for value in ("maybe", "Yes", ""):
+                    with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()):
+                        with self.assertRaises(SystemExit) as e:
+                            tr.main(["read"] + paths + [flag, value])
+                    self.assertEqual(e.exception.code, 3)
+                    self.assertNotIn("RUN:", o.getvalue())
+
+    # The reviewer's leftovers
+
+    def test_no_track_record_before_w0_cannot_pass(self):
+        r = self.check(export_text=text(drop(GOOD, {"track"}, 0, T_W0)))
+        self.expect(r, C, Hardening=C)
+        self.assertIn("no track record before W0", self.hardening(r))
+        r = self.check35(export_text=text(drop(run(sdk=35, w1=T_W0 + 200, t_b=T_W0 + 215), {"track"}, 0, T_W0)))
+        self.assert_cant35(r, "SDK 35", "no track record before W0")
+
+    def test_second_banned_uids_heading_cannot_pass(self):
+        r = self.check(dumpsys=dump(OTHER_LINE).replace("### Playback activity", "  banned uids:\n\n### Playback activity"))
+        self.expect(r, C, Hardening=C)
+        raw = a15().replace("  current portId to piid map:", "  banned uids:\n\n  current portId to piid map:")
+        self.assert_cant35(self.check35(after=f35(raw)), "raw Android 15", "form unknown")
+        twice = f35().replace("\nmuted players (piids) awaiting", "\nbanned uids:\n\nmuted players (piids) awaiting")
+        self.assert_cant35(self.check35(after=twice), "filtered", "there twice")
+
+    def test_headings_in_wrong_order_cannot_pass(self):
+        raw = dump(OTHER_LINE).replace("## Hardening enforcement", "## X").replace("# Native state caching", "## Hardening enforcement").replace("## X", "# Native state caching")
+        self.expect(self.check(dumpsys=raw), C, Hardening=C)
+        body = f35()
+        players = body[body.index("players:\n"):body.index("faded out players piids:\n")]
+        banned = body[body.index("banned uids:\n"):body.index("muted players (piids) awaiting")]
+        swapped = body.replace(players, "@P@").replace(banned, players).replace("@P@", banned)
+        self.assertLess(swapped.index("banned uids:\n"), swapped.index("players:\n"))
+        self.assert_cant35(self.check35(after=swapped), "filtered", "not in their order")
+
+    def test_events_dropped_not_a_number_leaves_window_unproven(self):
+        for value in ("missing", None, True, "5", 1.5):
+            for which in ("sample_a", "sample_b"):
+                s = sample(T_A if which == "sample_a" else T_B)
+                if value == "missing":
+                    del s["status"]["events_dropped"]
+                else:
+                    s["status"]["events_dropped"] = value
+                r = self.check(**{which: s})
+                self.assertEqual(self.rows(r)["Window"], C, (value, which))
+                self.assertIn("no whole number of dropped records", [v for n, _, v in r.rows if n == "Window"][0])
+
+    # The trace report of the first phone run (inspect on filtered dumps)
+
+    def trace(self, after, before=None):
+        lines, code = tr.inspect(export_text=EXPORT35, sample_a=sample(T_A, pid=P35_PID), sample_b=sample(T_W0 + 215, pid=P35_PID), crash_before="", crash_after="",
+                                 dumpsys_before=F35_BEFORE if before is None else before, dumpsys=after)
+        return lines, code, [x for x in lines if x.startswith("trace: ")]
+
+    def test_trace_report_of_an_unmuted_run(self):
+        lines, code, report = self.trace(f35())
+        self.assertEqual(code, 0, lines)
+        for want in ("trace: dump before readable", "trace: dump after readable", "trace: form early", "trace: heading hardening found", "trace: heading players found",
+                     "trace: heading banned found", "trace: heading activity found", "trace: heading end found", "trace: run player piid 103 state started muted none",
+                     "trace: run mute event none", "trace: run in banned no", "trace: run in call/ring no", "trace: run in faded out no", "trace: run in awaiting no",
+                     "trace: run hardening lines 0", "trace: dropped players 0 run 0 mute 0 unread 0", "trace: dropped activity 2 run 2 mute 0 unread 0",
+                     "trace: run mute seen no"):
+            self.assertIn(want, report)
+        self.assertEqual(len([x for x in report if x.startswith("trace: dropped ")]), 8)
+        self.assertEqual(self.trace(f35(), before=F35_BEFORE)[2][:3], ["trace: dump before readable", "trace: dump after readable", "trace: form early"])
+        self.assertIn("trace: form android15", self.trace(F35_BEFORE, before=F35_BEFORE_REAL)[2])
+
+    def test_trace_report_of_a_hand_mute(self):
+        base = P35_SYS_STARTS + [start35()] + events35()
+        d2 = a15(players=P35_SYS + [p35(muted="streamVolume")], activity=base + [muted35("streamVolume")], time="9:35:48 AM")
+        _, code, report = self.trace(f35(d2, phone="2026-12-31 09:35:47"))
+        self.assertEqual(code, 0)
+        for want in ("trace: run player piid 103 state started muted streamVolume", "trace: run mute event source streamVolume 1", "trace: run mute seen yes"):
+            self.assertIn(want, report)
+        back = a15(activity=base + [muted35("streamVolume"), muted35("none", "12-31 09:35:48:331")])
+        report = self.trace(f35(back))[2]
+        for want in ("trace: run player piid 103 state started muted none", "trace: run mute event source none 1", "trace: run mute event source streamVolume 1",
+                     "trace: run mute seen yes"):
+            self.assertIn(want, report)
+        report = self.trace(f35(fail35()["banned uid"]))[2]
+        self.assertIn("trace: run in banned yes", report)
+        report = self.trace(f35(a15(hardening=[FOCUS_RUN])))[2]
+        self.assertIn("trace: run hardening lines 1", report)
+        self.assertIn("trace: form unknown", self.trace(f35(dump()))[2])
+
+    def test_trace_report_quotes_nothing_and_judges_nothing(self):
+        for after in (f35(), f35(self.leaky()), f35(fail35()["mutedState streamVolume"])):
+            lines, _, report = self.trace(after)
+            joined = "\n".join(lines)
+            self.assertNotIn("RUN", joined)
+            for name in ROWS:
+                self.assertFalse(any(x.startswith(name + ":") for x in lines), name)
+            for secret in (RUN_A, PHONE[0], PHONE[1], SERIAL, "healthapp", "Zalo", "AirPods", "AudioPlaybackConfiguration", "uid/pid"):
+                self.assertNotIn(secret, joined)
+            self.assertTrue(report)
+            for x in report:
+                self.assertRegex(x, r"^trace: [a-z0-9/ ()A-Z]+$")
+
     # The runner (contract rev 2, criterion runner). Each case runs the runner of this same file in a
     # child process: on a copy with one case added, or on this file for an unknown name.
 
@@ -1696,6 +2384,163 @@ class Cases(unittest.TestCase):
         code, out = self.run_runner(pathlib.Path(__file__), ["test_status_row_parsing", "test_no_such_case"])
         self.assert_refused(code, out)
         self.assertIn("unknown case: test_no_such_case", out)
+
+
+# ---------------------------------------------------------------- Android 15 (SDK 35) fixtures
+#
+# Early form: reduced from real `dumpsys audio` files of qn-probe-35 (the AVD: Android 15, API 35, an
+# early Android 15 base), 2026-12-31. Kept: the headings around the read sections, the run's lines
+# (pid 4302, uid 10207, piid 103), the lines of two system players (uids 1000 and 10179; no app name
+# was in them), the port map line `portId: 15 piid: 103` and a line outside the read sections whose log
+# time ends in :103. d0 is the dump before the install, d1b the dump after the run, d2 the dump at media
+# volume 0 (the hand mute). Late form: synthetic, built from the forms of AOSP android-15.0.0_r36
+# (AudioPlaybackConfiguration.java toString, PlaybackActivityMonitor.java NewPlayerEvent). Neither is a
+# phone result.
+P35_PID, P35_UID, P35_PIID = 4302, 10207, 103
+P35_START = "12-31 09:31:03:853"  # the run player's `new player` line in d1b
+P35_BEFORE_TIME = "2026-12-31 09:30:57"
+# The short SDK 35 export below: W1 at 312 s, the track at 1 s, so the dump after the run must come at
+# least 309 s after the player's start (09:36:12.853). The long export (one hour) needs 3 809 s.
+P35_PHONE = "2026-12-31 09:36:30"
+P35_PHONE_EARLY = "2026-12-31 09:36:00"
+P35_PHONE_LONG = "2026-12-31 10:34:50"
+P35_SYS = [
+    "(not logged)  AudioPlaybackConfiguration piid:87 deviceId:0 type:android.media.SoundPool u/pid:1000/566 state:idle attr:AudioAttributes: "
+    "usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null sessionId:0 mutedState:none  "
+    "FormatInfo{isSpatialized=false, channelMask=0x0, sampleRate=0}",
+    "  AudioPlaybackConfiguration piid:95 deviceId:0 type:android.media.SoundPool u/pid:10179/962 state:idle attr:AudioAttributes: "
+    "usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null sessionId:0 mutedState:none  "
+    "FormatInfo{isSpatialized=false, channelMask=0x0, sampleRate=0}",
+]
+P35_SYS_STARTS = [
+    "12-31 09:26:39:632 new player piid:87 uid/pid:1000/566 type:android.media.SoundPool attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION "
+    "content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null session:0",
+    "12-31 09:26:44:529 new player piid:95 uid/pid:10179/962 type:android.media.SoundPool attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION "
+    "content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null session:0",
+]
+
+
+def p35(piid=P35_PIID, muted="none", late=False, uid=P35_UID, pid=P35_PID, tags=""):
+    """A player line under players:, in the early form (deviceId:) or the late form (deviceIds:[...])."""
+    return ("  AudioPlaybackConfiguration piid:%d %s type:android.media.AudioTrack u/pid:%d/%d state:started attr:AudioAttributes: "
+            "usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00 tags=%s bundle=null sessionId:121 mutedState:%s "
+            "FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}" % (
+                piid, "deviceIds:[2]" if late else "deviceId:2", uid, pid, tags, "".join(w + " " for w in muted.split())))
+
+
+def start35(piid=P35_PIID, late=False, uid=P35_UID, pid=P35_PID, at=P35_START, package=PKG):
+    """A `new player` line: without package: in the early form, with it in the late form."""
+    return (at + " new player piid:%d uid/pid:%d/%d %stype:android.media.AudioTrack attr:AudioAttributes: usage=USAGE_MEDIA "
+            "content=CONTENT_TYPE_MUSIC flags=0xA00 tags= bundle=null session:121" % (piid, uid, pid, ("package:%s " % package) if late else ""))
+
+
+def events35(piid=P35_PIID):
+    """The run player's other lines in d1b: port map, started, format, device."""
+    return ["12-31 09:31:03:854 port updated portId:15 mapped to player piid:%d" % piid,
+            "12-31 09:31:03:855 player piid:%d event:started" % piid,
+            "12-31 09:31:04:037 player piid:%d format update:FormatInfo{isSpatialized=false, channelMask=0x1, sampleRate=48000}" % piid,
+            "12-31 09:31:04:164 player piid:%d event:device updated deviceId:2" % piid]
+
+
+def muted35(source, at="12-31 09:35:37:065", piid=P35_PIID):
+    """A mute event as d2 prints it, with its trailing space."""
+    return "%s player piid:%d event:muted updated source:%s " % (at, piid, source)
+
+
+def a15(players=None, activity=None, hardening=(), faded=(), callring="", banned="", awaiting="", late=False, time="9:35:26 AM", outside=()):
+    """A raw Android 15 `dumpsys audio`; by default the dump after an unmuted run (d1b, reduced)."""
+    if players is None:
+        players = P35_SYS + [p35(late=late)]
+    if activity is None:
+        activity = P35_SYS_STARTS + [start35(late=late)] + events35()
+    lines = (["Events log: audio services lifecycle", "12-31 09:26:38:172 AudioService()", "", "Events log: Hardening enforcement"]
+             + list(hardening) + ["", "MediaFocusControl dump time: " + time, "", "Audio routes:", "  mMainType=0x0", "  mBluetoothName=null", ""]
+             + (["Absolute volume devices with their volume driving streams:", ""] if late else [])
+             + ["PlaybackActivityMonitor dump time: " + time, "", "  playback listeners:",
+                " (S)com.android.server.audio.PlaybackActivityMonitor$PlayMonitorClient@55acb7d", "", "", "  players:"] + list(players)
+             + ["", "  ducked players piids:", "", "  faded out players piids:"] + list(faded)
+             + ["", "  muted player piids due to call/ring:" + callring, "", "  banned uids:" + banned, "", "",
+                "  muted players (piids) awaiting device connection:" + awaiting, "", "", "  current portId to piid map:", "  portId: 15 piid: 103",
+                "", "", "Events log: playback activity as reported through PlayerBase"] + list(activity)
+             + ["", "  allowed capture policies:", "", "RecordActivityMonitor dump time: " + time, "", "",
+                "Events log: wired/A2DP/hearing aid device connection", "12-31 09:26:44:103 BT profile service: connecting HEARING_AID profile"]
+             + list(outside) + [""])
+    return "\n".join(lines)
+
+
+def f35(raw=None, phone=P35_PHONE, pid=P35_PID):
+    """The filtered dump after the run, as `dump --pid` writes it."""
+    return tr.filter_dump(a15() if raw is None else raw, phone, pid)
+
+
+A15_BEFORE = a15(players=[], activity=[], time="9:30:58 AM")  # d0 reduced to no player line at all
+A15_BEFORE_REAL = a15(players=P35_SYS, activity=P35_SYS_STARTS, time="9:30:58 AM")  # d0 with its two system players
+F35_BEFORE = tr.filter_dump(A15_BEFORE, P35_BEFORE_TIME, None)
+F35_BEFORE_REAL = tr.filter_dump(A15_BEFORE_REAL, P35_BEFORE_TIME, None)
+F35_BEFORE_LATE = tr.filter_dump(a15(players=[x.replace("deviceId:0", "deviceIds:[0]") for x in P35_SYS], activity=P35_SYS_STARTS, late=True,
+                                     time="9:30:58 AM"), P35_BEFORE_TIME, None)
+EXPORT35 = text(run(sdk=35, w1=T_W0 + 200, t_b=T_W0 + 215))
+EXPORT35_LONG = text(run(sdk=35))
+FOCUS_RUN = "12-31 09:20:00:000 Focus request DENIED for uid:10207 clientId:android.media.AudioManager@5e4f3c2 req:1 procState:2"
+
+
+def fail35():
+    """Every SDK 35 Fail fixture, raw, by name: each fails Hardening once taken through `dump`."""
+    base = P35_SYS_STARTS + [start35()] + events35()
+    return {
+        "mutedState streamVolume": a15(players=P35_SYS + [p35(muted="streamVolume")]),
+        "mutedState appOps, source appOps": a15(players=P35_SYS + [p35(muted="appOps")], activity=base + [muted35("appOps", "12-31 09:36:02:118")]),
+        "source streamVolume then none": a15(activity=base + [muted35("streamVolume"), muted35("none", "12-31 09:35:48:331")]),
+        "call: muting": a15(activity=base + ["12-31 09:34:00:000 call: muting piid:103 uid:10207", "12-31 09:34:30:000 call: unmuting piid:103"]),
+        "banned uid": a15(banned=" 10207"),
+        "refused start": a15(activity=base + ["12-31 09:34:00:000 not starting piid:103, is banned"]),
+        "call/ring list": a15(callring=" 103"),
+        "faded out list": a15(faded=["\t uid:10207 piids:piid: 103 Volume shaper: VolumeShaper.Configuration{mType = 1, mDurationMs = 2000.0}"]),
+        "awaiting list": a15(awaiting=" 103"),
+        "fading out": a15(activity=base + ["12-31 09:34:00:000 fading out player piid:103 uid/pid:10207/4302 skip ramp:false player type:android.media.AudioTrack "
+                                           "attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00 tags= bundle=null "
+                                           "config:VolumeShaper.Configuration{mType = 1} operation:VolumeShaper.Operation{mFlags = 0x0}"]),
+        "unknown mutedState word": a15(players=P35_SYS + [p35(muted="samsungMute")]),
+        "unknown source word": a15(activity=base + [muted35("samsungMute")]),
+        "late mutedState opPlayAudio": a15(players=[x.replace("deviceId:0", "deviceIds:[0]") for x in P35_SYS] + [p35(muted="opPlayAudio", late=True)],
+                                           activity=P35_SYS_STARTS + [start35(late=True)] + events35(), late=True),
+    }
+
+
+SERIAL = "R5CT90ABCDE"
+LISTING = "List of devices attached\n%s             device usb:1-1 product:p3sxeea model:Phone_9 device:p3s transport_id:7\n\n" % SERIAL
+EMULATOR_ENTRY = "emulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:3"
+PACKAGE_INFO = "Packages:\n  Package [%s] (abc):\n    versionCode=1\n    lastUpdateTime=2026-12-31 09:30:30\n    firstInstallTime=2026-12-31 09:30:30\n" % PKG
+
+
+class FakeAdb(object):
+    """A stub for tr.adb_run: records each argument list and answers like a phone, or fails at one step."""
+
+    def __init__(self, listing=LISTING, model="Phone 9", sdk="35", package=PACKAGE_INFO, boot="12", uptimes=("5000.00 9000.00",),
+                 dumps=(), date="2026-12-31 09:36:30", fail=None, error=None):
+        self.calls, self.listing, self.model, self.sdk, self.package, self.boot = [], listing, model, sdk, package, boot
+        self.uptimes, self.dumps, self.date, self.fail, self.error = list(uptimes), list(dumps), date, fail, error
+
+    def __call__(self, args):
+        args = list(args)
+        self.calls.append(args)
+        tail = " ".join(args[2:]) if args[:1] == ["-t"] else " ".join(args)
+        if self.fail is not None and self.fail in tail:
+            raise self.error or subprocess.CalledProcessError(1, ["adb", "-s", SERIAL], output=SERIAL, stderr="error: device '%s' not found" % SERIAL)
+        if args == ["devices", "-l"]:
+            return self.listing
+        answers = {"shell getprop ro.product.model": self.model + "\n", "shell getprop ro.build.version.sdk": self.sdk + "\n",
+                   "shell dumpsys package " + PKG: self.package, "shell settings get global boot_count": self.boot + "\n",
+                   "shell date '+%Y-%m-%d %H:%M:%S'": self.date + "\n"}
+        if tail in answers:
+            return answers[tail]
+        if tail == "shell cat /proc/uptime":
+            return self.uptimes.pop(0) + "\n" if len(self.uptimes) > 1 else self.uptimes[0] + "\n"
+        if tail == "shell dumpsys audio":
+            return self.dumps.pop(0)
+        if tail.startswith("shell content query"):
+            return "Row: 0 state=playing, run_id=" + RUN_A + ", pid=4302, elapsed_ns=12, run_elapsed_ns=7, frames_rendered=480, underruns=0, short_writes=0, fgs_type=2, events_dropped=0, commands_refused=0\n"
+        raise AssertionError("the stub has no answer for %r" % (args,))
 
 
 def run_cases(names):
