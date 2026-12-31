@@ -491,7 +491,8 @@ class Filtered(object):
                 if m and int(m.group(4)) == pid:
                     self.run_piids.add(int(m.group(2)))
                     self.run_uids.add(int(m.group(3)))
-        self.run_numbers = (set([pid]) if pid is not None else set()) | self.run_piids | self.run_uids
+        self.run_ids = (set([pid]) if pid is not None else set()) | self.run_uids  # the hardening log's numbers of an app
+        self.run_numbers = self.run_ids | self.run_piids
         forms = [m.group(2) for _, m in players if m]
         self.form = "android15" if not forms else ("late" if forms[0].startswith("deviceIds:") else "early")
         for n, x in enumerate(lines):
@@ -566,7 +567,10 @@ class Filtered(object):
         c = self.counts[s]
         c[0] += 1
         body = x[LOG_TIME.match(x).end():] if LOG_TIME.match(x) else x
-        mine = PKG in body or any(int(v) in self.run_numbers for v in WHOLE_NUMBER.findall(body))
+        # The hardening log names apps by package, uid and pid, never by player: a piid there is a
+        # chance number of another app (api 103 of another app beside run piid 103).
+        numbers = self.run_ids if s == "hardening" else self.run_numbers
+        mine = PKG in body or any(int(v) in numbers for v in WHOLE_NUMBER.findall(body))
         if mine:
             c[1] += 1
             if any(w in body.lower() for w in ABOUT_A_MUTE):

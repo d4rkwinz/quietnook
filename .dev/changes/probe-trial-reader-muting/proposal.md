@@ -140,7 +140,7 @@ Contract rev 4 of `probe-audio-service` did not list one change of the reader. C
 
 ## Dependencies
 - PR 5 merged (main 8cd424f).
-- For the phone run: the Owner's confirmation of Q2 to Q5, and Q8 and Q10 of `probe-audio-service`.
+- For the phone run: the Owner's confirmation of Q2 to Q5 and of the final settings table, and Q10 of `probe-audio-service`. Q8 of `probe-audio-service` was answered on 2026-12-31 (trial.md 3.1).
 
 ## Risks
 

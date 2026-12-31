@@ -1871,6 +1871,21 @@ class Cases(unittest.TestCase):
         self.assertIn("12-31 09:33:00:000 line in another form\n", after)
         self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
 
+    def test_sdk35_hardening_line_with_the_run_piid_by_chance_passes(self):
+        # Review of 47b4238, finding 1: the hardening log names apps by package, uid and pid; a number equal to
+        # the run's piid (103) there is another app's. A new line naming the run's uid or pid still blocks.
+        other = "12-31 09:33:00:000 AudioHardening volume control for api 103 ignored for com.example.other (10301), level: partial usage: 0 exemption: 0"
+        after = f35(a15(hardening=[other]))
+        self.assertIn("12-31 09:33:00:000 line in another form\n", after)
+        self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
+        for run_line in (other.replace("(10301)", "(10207)"), other.replace("(10301)", "(10301) pid 4302")):
+            after = f35(a15(hardening=[run_line]))
+            self.assertIn("12-31 09:33:00:000 line in another form (run)\n", after, run_line)
+            self.assert_cant35(self.check35(after=after), run_line, "1 new hardening lines of the run in a form the reader does not know")
+        # In the activity log the piid stays a number of the run.
+        base = P35_SYS_STARTS + [start35()] + events35()
+        self.assertRegex(f35(a15(activity=base + ["12-31 09:34:00:000 player 103 muted by policy"])), r"dropped: activity \d+ of the run \d+ about a mute 1 ")
+
     def test_sdk35_activity_line_muting_by_package_name_cannot_pass(self):
         base = P35_SYS_STARTS + [start35()] + events35()
         after = f35(a15(activity=base + ["12-31 09:34:00:000 muting playback of " + PKG + " for policy"]))
@@ -2799,6 +2814,32 @@ class Cases(unittest.TestCase):
         p = flat(guide_part("4"))
         self.assertIn("Ducking and unducking lower the volume without muting; a fade that ends in silence and is logged as `volumeShaper` is a mute.", p)
         self.assertNotIn("Ducking, unducking and fades lower the volume without muting", flat(guide()))
+
+    def test_trial_md_retakes_restarts_and_limits(self):
+        # The reviews of 6219b33 and 47b4238: sentences that no other case holds.
+        sec3 = guide_part("3")
+        p = flat(subsection(sec3, "3.1b"))
+        self.assertIn('USB debugging, Developer options and "Power button instantly locks" stay on until 3.10', p)
+        self.assertIn('First run the `ps` check of 3.4, which must print 0', p)
+        self.assertIn('clear this attempt\'s folder with `[ -n "$L" ] && rm -rf "$L/first-run"`', p)
+        self.assertIn("and start again from step 1: its `pick` sets `QN_T` anew", p)
+        p = flat(subsection(sec3, "3.5"))
+        self.assertIn('Then delete the dump file of this run folder (`rm -f "$D"/dumpsys-audio*.txt`', p)
+        p = flat(subsection(sec3, "3.9"))
+        for x in ("never because of what Hardening would read", "compare `PID` with the pid printed for sample A in 3.6",
+                  "If a retake with the right `PID` still shows `run player none`, take no more", "Take at most two retakes in all.",
+                  "Each retake goes into a new file"):
+            self.assertIn(x, p)
+        self.assertIn("The Owner's agreement covers this final table: the lead shows the Owner this table and takes the agreement before the first run, "
+                      "and without it nothing runs on the phone. O4 alone does not cover it.", flat(subsection(sec3, "3.1")))
+        self.assertNotIn("has not yet agreed", flat(guide()))
+        sec4 = guide_part("4")
+        self.assertIn('rm -f "$D"/dumpsys-audio*.txt', code_lines(sec4))
+        p = flat(sec4)
+        self.assertIn("*Known limits at SDK 35.*", p)
+        self.assertIn("a line after a blank line inside that log is not read", p)
+        self.assertIn("in the `u0a<n>` form", p)
+        self.assertIn("a Pass of the hour also rests on the Owner's listening", p)
 
     def test_trial_md_first_phone_run_section_is_complete(self):
         sec3 = guide_part("3")

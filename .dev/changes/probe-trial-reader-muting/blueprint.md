@@ -97,10 +97,10 @@ These five headings alone make an Android 15 dump. Early or late is read from an
 The early mute words are `master streamVolume streamMute appOps clientVolume volumeShaper` (`android-15.0.0_r1 AudioPlaybackConfiguration.java:840-861`). The late words add `opPlayAudio portVolume opControlAudio` in place of `appOps` (`android-15.0.0_r36 AudioPlaybackConfiguration.java:912-940`). The event source words are the same lists with `masterMute`, plus `none` (`PlaybackActivityMonitor.java`, cited in [analysis](analysis.md)).
 
 **Dropped lines.** Every other line of a read section is dropped. Each section has one count line: `dropped: <section> <n> of the run <k> about a mute <m>`, where:
-- *of the run* means the line holds the run's pid, uid or a run piid as a whole number after its leading log time (on qn-probe-35 a log time ends in `:103`, the run's piid);
+- *of the run* means the line names the package, or holds the run's pid, uid or a run piid as a whole number after its leading log time (on qn-probe-35 a log time ends in `:103`, the run's piid); in the hardening log a piid does not count, because that log names apps, not players;
 - *about a mute* means it also holds `mut`, `ban` or `fad`, in any case.
 
-The run's numbers come from `--pid` and the lines that hold it. The dump before the install is taken without `--pid`, so its counts of the run are 0. A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections (the port map, `playback listeners:`, the other event logs) are counted in one total and decide no row. Nothing of a dropped line is written.
+The run's numbers come from `--pid` and the lines that hold it. The dump before the install is taken without `--pid`, so its counts of the run are 0. A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections (the port map, `playback listeners:`, the other event logs) are counted in one total and decide no row. Nothing of a dropped line is written, except for a hardening line in another form: its log time (or `no time`) and `line in another form`, with `(run)` when it is the run's, so that a new line can be told from one the dump before the install holds. The activity log counts one `unread` line when its section does not end at `allowed capture policies:`.
 
 ### Hardening rules
 - **By SDK**, from the export's `device` record:
@@ -201,7 +201,7 @@ Below the table:
 - Dropped: **Do Not Disturb** (Q2). Airplane mode keeps calls and messages out, and Do Not Disturb could itself silence media. `zen_mode` is only read and written on the sheet; a value other than 0 means the Owner's own Do Not Disturb is on, and the Owner checks that it lets media play before Play, or Heard can read Fail.
 - Dropped: **the logcat buffer sizes** (`logcat -G`). The crash baseline is taken right before the install, a crash changes the PID and fails Survival on its own, and `-G` writes a lasting setting.
 - The Owner checks that no alarm or timer is due in the next 80 minutes: it would turn the screen on and end the window early.
-- The Owner's consent covers this table as it is now: O4 named Do Not Disturb, which is dropped.
+- The Owner's agreement covers this final table: the lead shows the Owner this table and takes the agreement before the first run, and without it nothing runs on the phone. O4 alone does not cover it (O4 named Do Not Disturb, which is dropped).
 
 **Volume.**
 1. In 3.2, `qn_adb shell cmd media_session volume --stream 3 --get` (fallback: the volume panel). The runner records the index and compares it with the agreed level.
@@ -245,17 +245,18 @@ Its steps:
   - presses Play if `am start` cannot show the probe;
   - unplugs, presses power and replugs when told;
   - the hand mute;
-  - after the run, puts each setting back.
+  - after the run, puts only the media volume back; USB debugging, Developer options and "Power button instantly locks" stay on until 3.10.
 
   Airplane mode and the rest of the table are not needed for this run.
 - **What it collects:** the export, the two samples, the two crash files, and the three filtered dumps. Then `inspect` twice: with the dump after the locked span, and with the hand-mute dump as `--dumpsys-audio`.
 - **The trace report** of each `inspect`, one `trace:` line per item, fixed words and numbers only:
   - `trace: form early|late|android15|unknown`;
   - `trace: heading <name> found`, per required heading, or `trace: headings not read` for a dump of form unknown, whose filtered file holds no heading;
-  - `trace: run player piid <n> state <w> muted <words>`;
+  - `trace: run player piid <n> state <w> muted <words>`, or `trace: run player none`;
+  - `trace: run player start found, dump <n> s after it`, `trace: run player start found, dump time not read`, or `trace: run player start not found`;
   - `trace: run mute event source <word> <count>`;
   - `trace: run in banned|call/ring|faded out|awaiting yes|no`;
-  - `trace: run hardening lines <n>`;
+  - `trace: run hardening lines <n>` and `trace: run hardening lines new <n>`;
   - `trace: dropped <section> <n> run <k> mute <m>`;
   - `trace: run mute seen yes|no`.
 

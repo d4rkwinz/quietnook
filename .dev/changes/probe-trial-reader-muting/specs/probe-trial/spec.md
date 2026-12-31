@@ -74,9 +74,9 @@ The system SHALL never print "n/a" for Hardening. At SDK 35 it SHALL read Can't 
 - the dump before the install already shows the run's pid, so the files may be swapped;
 - the activity log of the dump after the run no longer holds the `new player` line of a listed run player;
 - the dump after the run has no readable phone time, or was taken before the window ended;
-- in the dump after the run, a `players:` line or a list line could not be read for its numbers;
+- in the dump after the run, a `players:` line or a list line could not be read for its numbers, or the activity log does not end at `allowed capture policies:` (as after a blank line inside it);
 - in a read section of the dump after the run, a dropped line of the run mentions a mute, a ban or a fade;
-- a hardening line of the run's uid is in the dump after the run and not in the dump before the install;
+- a hardening line of the run is in the dump after the run and not in the dump before the install: a refused focus request of the run's uid, or a line in another form that names the package, the run's uid or its pid, with no line of the same log time in the dump before the install;
 - `--hand-mute-seen` is missing or `no`.
 
 The dump before the install is taken without the run's pid. Its lines decide no Fail and no wait, except the swapped-files check above.
@@ -111,8 +111,8 @@ The system's `dump` command SHALL run `date` and `dumpsys audio` on the phone, k
 - Each kept line SHALL be matched in full and rebuilt from its matched parts. A line of another process SHALL keep only its piid and u/pid.
 - The run player's line SHALL keep its state and its mute words; an unknown word SHALL be written as `(unknown)`.
 - Each section SHALL be followed by one blank line.
-- Every other line of a read section SHALL be dropped and counted, without its text.
-- A line is of the run when, after its leading log time, it holds the run's pid, uid or a run piid as a whole number. Whether it is about a mute is read without regard to case (`mut`, `ban`, `fad`).
+- Every other line of a read section SHALL be dropped and counted, without its text. A hardening line in another form SHALL be written as its log time (or `no time`) and `line in another form`, with `(run)` when it is the run's, and nothing else of it.
+- A line is of the run when it names the package, or when, after its leading log time, it holds the run's pid, uid or a run piid as a whole number; in the hardening log a piid does not count. Whether it is about a mute is read without regard to case (`mut`, `ban`, `fad`).
 - Lines outside the read sections SHALL only be counted in one total, and SHALL never decide a row.
 - A dump that is not an Android 15 dump SHALL be written as its header and `form: unknown` only. A dump with no player line SHALL be written with `form: android15`.
 - No other app's name, device name or address SHALL reach the file or the terminal.
@@ -234,10 +234,11 @@ The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`y
 `trial.md` SHALL replace the tool check of 3.1b with a first phone run of about 5 minutes of sound. It SHALL state what the run proves, its exact duration, its volume and what the Owner does, including a hand mute: the volume keys down to 0 for about 10 s and back. `inspect` SHALL print a trace report, run once on the dump after the locked span and once on the dump after the hand mute. Each report line SHALL start with `trace:`, and SHALL hold fixed words and numbers only:
 - the dump form;
 - each required heading found, or `headings not read` for a dump of form unknown, whose filtered file holds no heading;
-- the run's players and their mute words;
+- the run's players and their mute words, or that there is none;
+- whether the start line of the run's player was found, and how many seconds after it the dump was taken;
 - the run's mute events by source word;
 - whether the run is in the banned, call/ring, faded-out or awaiting lists;
-- the run's hardening lines;
+- the run's hardening lines, and how many of them the dump before the install does not hold;
 - the dropped counts;
 - whether a mute of the run is seen.
 
@@ -245,7 +246,7 @@ The `trace:` lines, and the `dump:` summary line of a dump of form `unknown`, ar
 
 `trial.md` SHALL say what the first phone run decides:
 - `--hand-mute-seen yes` is typed only when the hand-mute report shows `run mute seen yes` with source `streamVolume`; otherwise the hour cannot give a pass.
-- The hour starts only after the first phone run's report shows a recognised form, the run's player and the hand mute as a mute.
+- The hour starts only after the first phone run's report shows a recognised form, the run's player, the start line of the run's player a few minutes before the dump, and the hand mute as a mute.
 
 #### Scenario: The guide says when the hour may start
 - WHEN the first phone run section of `trial.md` is read
