@@ -261,13 +261,13 @@ Only the `trace:` lines may be sent to the dev, and one more kind of line: when 
 
 The form of the dump before the install is on the summary line that `dump` printed for it.
 
-If the form is unknown, or a dropped count of the run is above 0, the dev reads the counts and the `dump:` summary line of the unknown dump, and a later change adds the real form. Then delete the folder:
+If the form is unknown, or a `mute` or `unread` count of a `trace: dropped` line is above 0, the dev reads the counts and the `dump:` summary line of the unknown dump, and a later change adds the real form. A `run` count above 0 with `mute 0` is normal: on qn-probe-35 both dumps after the run dropped two lines of the run from the activity log, its port and format updates, which report no mute. (Corrected on 2026-12-31 after the qn-probe-35 run of this section.) Then delete the folder:
 
 ```
 rm -rf "$T"
 ```
 
-`inspect` has no `--min-window`, and `read` refuses a window below 3 600 s for a phone (section 4), so this short run can never be read as a trial.
+`inspect` has no `--min-window`, and `read` refuses a `--min-window` below 3 600 s for a phone (section 4), so this short run can never be read as a trial: read with the default, its Window row reads Can't check yet for a window of a few minutes, and so does its RUN line.
 
 ### 3.2 Record the starting state
 
@@ -310,7 +310,7 @@ qn_adb shell cmd appops get $PKG RUN_ANY_IN_BACKGROUND
 qn_adb shell dumpsys deviceidle whitelist | grep -c $PKG
 ```
 
-The hash check must print `probe.apk: OK` with the value of section 1. `crash-before.txt` is the crash baseline: the crash buffer lines that name the probe before this install (usually none, so the file may be empty). The uninstall comes first, so that a stale install killed by it logs its lines before the baselines are taken. `dump` runs `date` and `dumpsys audio` on the phone, keeps both in memory, and writes only the filtered file (section 4); the raw dump is never saved. It prints one summary line with the form and the kept and dropped counts per section. `dumpsys-audio-before.txt` is the hardening baseline; it is deleted after the reading. If its form is `unknown`, keep the `dump:` summary line, which may be sent to the dev (3.1b), and stop before the hour: the reader cannot read this phone's dumps (3.1b should have shown it). The first `uninstall` may say the package is unknown; that is fine. Expect `versionName=m0-` plus the first 12 characters of `$H`, no `DEBUGGABLE` flag, and a whitelist count of 0. Do not change the standby bucket, background permission or battery optimization: they are part of what the check observes.
+The hash check must print `probe.apk: OK` with the value of section 1. `crash-before.txt` is the crash baseline: the crash buffer lines that name the probe before this install (usually none, so the file may be empty). The uninstall comes first, so that a stale install killed by it logs its lines before the baselines are taken. `dump` runs `date` and `dumpsys audio` on the phone, keeps both in memory, and writes only the filtered file (section 4); the raw dump is never saved. It prints one summary line with the form and the kept and dropped counts per section. `dumpsys-audio-before.txt` is the hardening baseline; it is deleted after the reading. If its form is `unknown`, keep the `dump:` summary line, which may be sent to the dev (3.1b), and stop before the hour: the reader cannot read this phone's dumps (3.1b should have shown it). The first `uninstall` may fail because the probe is not installed (on qn-probe-35 it printed `Failure [DELETE_FAILED_INTERNAL_ERROR]`); that is fine, here and in 3.1b. Expect `versionName=m0-` plus the first 12 characters of `$H`, no `DEBUGGABLE` flag, and a whitelist count of 0. Do not change the standby bucket, background permission or battery optimization: they are part of what the check observes.
 
 ### 3.4 Set the trial conditions
 
