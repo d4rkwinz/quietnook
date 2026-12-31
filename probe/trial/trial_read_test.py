@@ -1099,6 +1099,9 @@ class Cases(unittest.TestCase):
     def test_a_track_record_after_w0_does_not_count(self):
         recs = add(GOOD, {"k": "track", "t": 3000 * S, "buffer_frames": 9600, "sample_rate": RATE})
         self.expect(self.check(export_text=text(recs), dumpsys=dump(OTHER_LINE, now="Wed Dec 30 21:00:00 GMT+07:00 2026")), C, Hardening=C)
+        # The same at SDK 35: a track record 12 s before W1 would let a dump taken 296 s after the start pass.
+        recs = add(run(sdk=35, w1=T_W0 + 200, t_b=T_W0 + 215), {"k": "track", "t": 300 * S, "buffer_frames": 9600, "sample_rate": RATE})
+        self.assert_cant35(self.check35(export_text=text(recs), after=f35(phone=P35_PHONE_EARLY)), "SDK 35 track after W0", "taken before the window ended")
 
     def test_two_current_time_lines_cannot_pass(self):
         two = dump(OTHER_LINE).replace("Current time: " + NOW, "Current time: " + NOW + "\nCurrent time: " + NOW)
@@ -1134,6 +1137,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual(out.getvalue(), "")
         self.assertNotIn("Traceback", err.getvalue())
+        self.assertEqual(err.getvalue(), "trial_read: cannot read a value in the input files (UnicodeEncodeError); no result\n")
 
     def test_dump_line_numbers_count_only_newlines(self):
         # A form feed or U+2028 inside an earlier line does not start a line, as in sed (the oracle's N5).
@@ -1831,6 +1835,69 @@ class Cases(unittest.TestCase):
         self.assertIn("12-31 09:20:00:000 focus denied uid:10207 (run)", after)
         self.assert_cant35(self.check35(after=after), "new hardening line", "1 new hardening lines of the run's uid")
 
+    # Review B1 of PR 6: AudioHardening lines of the run in a form the SDK 35 reader does not know.
+    HARD35 = ("12-31 09:33:00:000 AudioHardening background playback muted for " + PKG + ", level: partial, reason: 6, usage: USAGE_MEDIA",
+              "12-31 09:33:00:001 AudioHardening volume control for api 3 ignored for " + PKG + " (10207), level: partial usage: 0 exemption: 0",
+              "AudioHardening background playback muted for " + PKG + ", level: partial")
+
+    def test_sdk35_hardening_line_of_run_in_another_form_cannot_pass(self):
+        for line in self.HARD35:
+            after = f35(a15(hardening=[line]))
+            self.assertIn("dropped: hardening 1 of the run 1 about a mute ", after, line)
+            self.assertIn(" line in another form (run)\n", after, line)
+            for secret in (PKG, "AudioHardening", "background", "volume control", "(10207)"):
+                self.assertNotIn(secret, after, (line, secret))
+            r = self.check35(after=after)
+            self.assert_cant35(r, line, "1 new hardening lines of the run in a form the reader does not know")
+            self.assertIn("1 new hardening lines of the run", self.hardening(r))
+            self.assertIn("trace: run hardening lines new 1", self.trace(after)[2])
+
+    def test_sdk35_old_hardening_line_of_run_in_another_form_passes(self):
+        # The same log time in the dump before the install: the line is not new. A line with no log time is always new.
+        for line in self.HARD35:
+            before = tr.filter_dump(a15(players=[], activity=[], hardening=[line], time="9:30:58 AM"), P35_BEFORE_TIME, None)
+            r = self.check35(after=f35(a15(hardening=[line])), before=before)
+            if line.startswith("AudioHardening"):
+                self.assert_cant35(r, line, "1 new hardening lines of the run in a form the reader does not know")
+            else:
+                self.assertEqual(self.rows(r)["Hardening"], P, (line, self.hardening(r)))
+        before = tr.filter_dump(a15(players=[], activity=[], hardening=[self.HARD35[0]], time="9:30:58 AM"), P35_BEFORE_TIME, None)
+        self.assert_cant35(self.check35(after=f35(a15(hardening=[self.HARD35[1]])), before=before), "another time", "1 new hardening lines of the run in a form")
+
+    def test_sdk35_hardening_line_of_another_app_passes(self):
+        line = "12-31 09:33:00:000 AudioHardening background playback muted for com.example.other (10300), level: partial, reason: 6, usage: USAGE_MEDIA"
+        after = f35(a15(hardening=[line]))
+        self.assertIn("dropped: hardening 1 of the run 0 about a mute 0 unread 0\n", after)
+        self.assertIn("12-31 09:33:00:000 line in another form\n", after)
+        self.assertEqual(self.rows(self.check35(after=after))["Hardening"], P)
+
+    def test_sdk35_activity_line_muting_by_package_name_cannot_pass(self):
+        base = P35_SYS_STARTS + [start35()] + events35()
+        after = f35(a15(activity=base + ["12-31 09:34:00:000 muting playback of " + PKG + " for policy"]))
+        self.assertRegex(after, r"dropped: activity \d+ of the run \d+ about a mute 1 unread 0")
+        self.assertNotIn(PKG, after)
+        self.assert_cant35(self.check35(after=after), "package name", "lines of the run about a mute, a ban or a fade, in activity")
+
+    def test_sdk35_blank_line_inside_activity_cannot_pass(self):
+        # Review M4 of PR 6: the activity section ends at a blank line; what follows must not be skipped.
+        base = P35_SYS_STARTS + [start35()] + events35()
+        after = f35(a15(activity=base + ["", "12-31 09:35:37:065 player piid:103 event:muted updated source:volumeShaper "]))
+        self.assertRegex(after, r"dropped: activity \d+ of the run \d+ about a mute 0 unread 1")
+        self.assert_cant35(self.check35(after=after), "blank line", "unread lines in activity")
+        self.assertRegex(f35(), r"dropped: activity \d+ of the run \d+ about a mute 0 unread 0")
+
+    def test_sdk35_identical_filtered_files_cannot_pass(self):
+        # Review M8 of PR 6.
+        self.assert_cant35(self.check35(after=f35(), before=f35()), "identical", "the two dumpsys audio files are identical")
+
+    def test_sdk35_missing_call_ring_or_awaiting_list_cannot_pass(self):
+        # Review M8 of PR 6: a list whose heading is gone is unread, as the faded list is.
+        for why, heading in (("call/ring", "  muted player piids due to call/ring:"), ("awaiting", "  muted players (piids) awaiting device connection:")):
+            raw = a15().replace(heading + "\n", "")
+            self.assertNotIn(heading, raw)
+            r = self.check35(after=f35(raw))
+            self.assert_cant35(r, why, "unread lines in")
+
     def test_sdk35_without_hand_mute_evidence_cannot_pass(self):
         for seen in (None, "no"):
             self.assert_cant35(self.check35(hand_mute_seen=seen), seen, "--hand-mute-seen %s" % (seen or "missing"))
@@ -1899,6 +1966,57 @@ class Cases(unittest.TestCase):
         finally:
             tr.adb_run = real
         return code, path, o.getvalue() + e.getvalue(), stub.calls
+
+    def test_an_unexpected_error_names_its_kind_only(self):
+        # The tester's m8 on 6219b33, at the catch-all of main: an --out in a folder that does not exist.
+        with tempfile.TemporaryDirectory() as d:
+            gone = os.path.join(d, "no-such-folder")
+            code, path, out, _ = self.dump_main(gone, [a15()])
+            self.assertEqual((code, out), (3, "trial_read: dump stopped: FileNotFoundError\n"))
+            stub = FakeAdb()
+            real = tr.adb_run
+            tr.adb_run = stub
+            try:
+                for argv, kind in ((["sample", "--transport", "7", "--out", os.path.join(gone, "s.json")], "sample"),
+                                   (["pick", "--model", "Phone 9", "--sdk", "35", "--transport", "7", "--record", os.path.join(gone, "p.json")], "pick")):
+                    with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                        code = tr.main(argv)
+                    self.assertEqual((code, o.getvalue(), e.getvalue()), (3, "", "trial_read: %s stopped: FileNotFoundError\n" % kind), kind)
+            finally:
+                tr.adb_run = real
+            self.assertFalse(os.path.exists(gone))
+
+    def test_a_stop_names_no_value_and_no_path(self):
+        # m8 at the two other reasons that catch an error of their own: the uptime of sample, the start file of pick --compare.
+        h = self.NAMES[0]
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, h, "pick-start.json")
+            bad = os.path.join(d, "bad-start.json")
+            with open(bad, "w") as f:
+                f.write('{"last_update_time": "%s"' % h)
+            cases = [(["sample", "--transport", "7", "--out", os.path.join(d, "s.json")], FakeAdb(uptimes=("%s 9000.00" % h,)),
+                      "trial_read: sample stopped at status: the probe's status or the uptime cannot be read\n")]
+            for start in (missing, bad):
+                cases.append((["pick", "--model", "Phone 9", "--sdk", "35", "--compare", start], FakeAdb(),
+                              "trial_read: pick stopped at compare: the start file cannot be read\n"))
+            real = tr.adb_run
+            try:
+                for argv, stub, want in cases:
+                    tr.adb_run = stub
+                    with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+                        code = tr.main(argv)
+                    self.assertEqual((code, o.getvalue(), e.getvalue()), (3, "", want), argv[0])
+            finally:
+                tr.adb_run = real
+            self.assertFalse(os.path.exists(os.path.join(d, "s.json")))
+
+    def test_ctrl_c_stops_with_exit_3_and_no_traceback(self):
+        # Review M5 of PR 6: a traceback would print the reader's path.
+        with tempfile.TemporaryDirectory() as d:
+            code, path, out, _ = self.dump_main(d, [], fail="dumpsys audio", error=KeyboardInterrupt())
+            self.assertFalse(os.path.exists(path))
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "trial_read: stopped: interrupted\n")
 
     NAMES = ("com.example.private.healthapp", "ZaloChat", "Jane's AirPods", "00:11:22:33:44:55")
 
@@ -2070,6 +2188,7 @@ class Cases(unittest.TestCase):
             code, path, out, calls = self.dump_main(d, [a15()])
             self.assertEqual((code, calls), (3, []))
             self.assertEqual(open(path).read(), "older\n")
+            self.assertEqual(out, "trial_read: dump refused: the output file already exists; give a new file\n")  # no path
 
     def test_dump_leaves_no_file_when_adb_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -2329,7 +2448,7 @@ class Cases(unittest.TestCase):
                      "trace: heading banned found", "trace: heading activity found", "trace: heading end found", "trace: run player piid 103 state started muted none",
                      "trace: run mute event none", "trace: run in banned no", "trace: run in call/ring no", "trace: run in faded out no", "trace: run in awaiting no",
                      "trace: run hardening lines 0", "trace: dropped players 0 run 0 mute 0 unread 0", "trace: dropped activity 2 run 2 mute 0 unread 0",
-                     "trace: run mute seen no"):
+                     "trace: run mute seen no", "trace: run player start found, dump 326 s after it", "trace: run hardening lines new 0"):
             self.assertIn(want, report)
         self.assertEqual(len([x for x in report if x.startswith("trace: dropped ")]), 8)
         self.assertEqual(self.trace(f35(), before=F35_BEFORE)[2][:3], ["trace: dump before readable", "trace: dump after readable", "trace: form early"])
@@ -2353,6 +2472,18 @@ class Cases(unittest.TestCase):
         self.assertIn("trace: run hardening lines 1", report)
         self.assertIn("trace: form unknown", self.trace(f35(dump()))[2])
 
+    def test_trace_report_of_the_run_player_start(self):
+        # Review B2 of PR 6: the start line is what the dump time is measured from; a form the reader does not know loses it.
+        report = self.trace(f35(phone="2026-12-31 09:31:00"))[2]
+        self.assertIn("trace: run player start found, dump -4 s after it", report)
+        odd = start35().replace("uid/pid:10207/4302 ", "uid/pid:10207/4302 vol:1.0 ")
+        after = f35(a15(activity=P35_SYS_STARTS + [odd] + events35()))
+        report = self.trace(after)[2]
+        self.assertIn("trace: run player start not found", report)
+        self.assertFalse(any(x.startswith("trace: run player start found") for x in report))
+        self.assert_cant35(self.check35(after=after), "extra field", "no longer holds the start of player 103")
+        self.assertIn("trace: run player start found, dump time not read", self.trace(f35(phone=""))[2])
+
     def test_trace_report_quotes_nothing_and_judges_nothing(self):
         for after in (f35(), f35(self.leaky()), f35(fail35()["mutedState streamVolume"])):
             lines, _, report = self.trace(after)
@@ -2364,17 +2495,27 @@ class Cases(unittest.TestCase):
                 self.assertNotIn(secret, joined)
             self.assertTrue(report)
             for x in report:
-                self.assertRegex(x, r"^trace: [a-z0-9/ ()A-Z]+$")
+                self.assertRegex(x, r"^trace: [a-z0-9/ ()A-Z,-]+$")
 
     def bad_filtered(self):
         """Filtered files the reader cannot read, each with a private name on the line it stops at."""
         h, z, a, m = self.NAMES
         good = f35()
         run_player = next(x for x in good.split("\n") if x.startswith("AudioPlaybackConfiguration piid:103 "))
-        return [good.replace(run_player, run_player + " " + h),
-                good.replace("dropped: players ", "dropped: players %s " % z),
-                good.replace("phone time: " + P35_PHONE, "phone time: %s %s" % (a, m)),
-                good.replace("\nbanned uids:\n", "\nbanned uids:\n10123(%s)\n" % h)]
+        outside = next(x for x in good.split("\n") if x.startswith("dropped: outside "))
+        callring = next(x for x in good.split("\n") if x.startswith("dropped: callring "))
+        out = [good.replace(run_player, run_player + " " + h),
+               good.replace("dropped: players ", "dropped: players %s " % z),
+               good.replace("phone time: " + P35_PHONE, "phone time: %s %s" % (a, m)),
+               good.replace("\nbanned uids:\n", "\nbanned uids:\n10123(%s)\n" % h),
+               good.replace("\nfaded out players piids:\n", "\n%s\n" % h),  # a private line in place of a heading
+               good.replace("\nform: early\n", "\nform: %s\n" % z),
+               good.replace(callring + "\n", z + "\n"),  # the dropped block lacks a section where a private line is
+               good.replace(outside + "\n\n", "%s\n%s\n\n" % (outside, a)),  # a private line where a blank one should be
+               good.replace("phone time: " + P35_PHONE + "\n", m + "\n")]  # a private line in place of the phone time line
+        for x in out:
+            self.assertNotEqual(x, good)
+        return out
 
     def test_sdk35_reason_quotes_no_line_of_a_filtered_file(self):
         for bad in self.bad_filtered():
@@ -2389,6 +2530,16 @@ class Cases(unittest.TestCase):
             self.assertEqual(code, 2)
             for secret in self.NAMES + ("10123",):
                 self.assertNotIn(secret, "\n".join(lines))
+
+    def test_reason_quotes_no_line_of_a_file_that_is_not_filtered(self):
+        h = self.NAMES[0]
+        for after in (f35().replace(tr.FILTERED_MAGIC, h, 1), h + "\n" + h):
+            r = self.check35(after=after)
+            self.assert_cant35(r, "not filtered", "not a filtered file")
+            self.assertNotIn(h, self.printed(r))
+            lines, code, _ = self.trace(after)
+            self.assertEqual(code, 2)
+            self.assertNotIn(h, "\n".join(lines))
 
     def test_trace_report_of_an_unreadable_dump(self):
         unknown = tr.filter_dump(dump(), P35_PHONE, P35_PID)
@@ -2529,7 +2680,8 @@ class Cases(unittest.TestCase):
         lines = code_lines(sec3)
         first_phone = next(i for i, x in enumerate(lines) if re.match(r"qn_adb (install|uninstall|shell am|logcat)", x))
         self.assertLess(lines.index(plain[0]), first_phone)
-        installs = [i for i, x in enumerate(lines) if x.startswith("qn_adb install ")]
+        installs = [i for i, x in enumerate(lines) if "qn_adb install " in x]
+        self.assertEqual([x for x in lines if "qn_adb install " in x], ['(cd "$L" && qn_adb install probe.apk)'] * 2)  # review M6: no path in an error
         self.assertEqual(len(installs), 2)
         for i in installs:
             self.assertIn("--record", lines[i + 1])
@@ -2615,9 +2767,11 @@ class Cases(unittest.TestCase):
         self.assertIn('"heard min40: yes"', p)
         reads = [x for x in code_lines(guide_part("4")) if " read " in x]
         self.assertEqual(len(reads), 1)
-        for arg in ("--heard-before yes", "--heard-after yes", "--heard-min20 yes", "--heard-min40 yes", "--hand-mute-seen yes",
-                    '--dumpsys-audio-before "$D/dumpsys-audio-before.txt"', '--dumpsys-audio "$D/dumpsys-audio.txt"'):
+        for arg in ('--dumpsys-audio-before "$D/dumpsys-audio-before.txt"', '--dumpsys-audio "$D/dumpsys-audio.txt"'):
             self.assertIn(arg, reads[0])
+        # Review M3 of PR 6: the answers come last, unfilled, so that the shell refuses the line as printed.
+        self.assertTrue(reads[0].endswith(" --heard-before <yes|no> --heard-after <yes|no> --heard-min20 <yes|no> --heard-min40 <yes|no> --hand-mute-seen <yes|no>"))
+        self.assertNotRegex(reads[0], r"--(heard-\w+|hand-mute-seen) (yes|no)\b")
 
     def test_trial_md_drops_do_not_disturb_and_reads_zen_mode(self):
         text = guide()
@@ -2664,7 +2818,9 @@ class Cases(unittest.TestCase):
                   "Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`.",
                   "Otherwise the hour cannot give a pass.",
                   "The hour starts only after the first phone run's report shows a recognised form",
-                  "the run's player, and the hand mute as a mute."):
+                  "the run's player, the start line of the run's player (`trace: run player start found, dump <n> s after it`",
+                  "never below 0 and never hours", "and the hand mute as a mute.",
+                  "Before deleting the folder, write on the sheet the `--hand-mute-seen` answer decided above"):
             self.assertIn(s, p)
         inspects = [x for x in code_lines(part) if " inspect " in x]
         self.assertEqual(len(inspects), 2)

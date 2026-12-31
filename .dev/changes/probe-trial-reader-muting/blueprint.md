@@ -262,9 +262,9 @@ Its steps:
   Only `trace:` lines, and the `dump:` summary line of a dump of form `unknown`, may be sent to the dev. The files stay on the Owner's Mac.
 - **What it decides**, stated in the guide in sentences the case looks for:
   - Type `--hand-mute-seen yes` only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. Otherwise the hour cannot give a pass.
-  - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, and the hand mute as a mute.
+  - The hour starts only after the first phone run's report shows a recognised form (`early`, `late` or `android15` for the dump before the install), the run's player, the start line of the run's player (`trace: run player start found, dump <n> s after it`, n a few minutes, never below 0 and never hours), and the hand mute as a mute.
 
-  If the form is unknown, or a count of the run is above 0, the dev reads the counts, and a later change adds the real form.
+  If the form is unknown, a `mute` or `unread` count is above 0, or `trace: run hardening lines new` is above 0, the dev reads the counts, and a later change adds the real form. A `run` count above 0 with `mute 0` is normal in the activity log only (port and format updates of the run).
 
 ## Errors and Edge Cases
 - No entry, two entries of any kind, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.

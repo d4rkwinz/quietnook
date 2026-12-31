@@ -1,19 +1,30 @@
-"""Trial reader for the early device check (trial.md sections 3.6, 3.8 and 4). Standard library only.
+"""Trial reader for the early device check (trial.md sections 3, 4 and 5). Standard library only.
 
-    python3 -I trial_read.py sample --target device|emulator --out <file>
+    python3 -I trial_read.py sample (--transport <id> | --target emulator) --out <file>
+    python3 -I trial_read.py pick --model <model> --sdk <sdk> [--transport <id> --record <file> | --compare <file>]
+    python3 -I trial_read.py dump --transport <id> --out <file> [--pid <pid>]
     python3 -I trial_read.py read --export <file> --sample-a <file> --sample-b <file>
-        [--min-window <s>] [--heard-before yes|no] [--heard-after yes|no]
-        --crash-before <file> --crash-after <file>
+        [--min-window <s>] --crash-before <file> --crash-after <file>
         [--dumpsys-audio-before <file> --dumpsys-audio <file>]
+        [--heard-before yes|no] [--heard-after yes|no] [--heard-min20 yes|no] [--heard-min40 yes|no]
+        [--hand-mute-seen yes|no]
     python3 -I trial_read.py inspect --export <file> --sample-a <file> --sample-b <file>
         --crash-before <file> --crash-after <file> --dumpsys-audio-before <file> --dumpsys-audio <file>
 
+`pick` finds the one USB phone (or takes --transport), checks its model and SDK and prints its
+transport id. With --record it also writes the probe's install time, the boot count and the uptime
+to a new file; with --compare it stops when the phone got another install or restarted since that
+record. `sample` reads the probe's status from the device of --transport (or from the one emulator)
+into --out. `dump` writes a filtered `dumpsys audio` to --out: the read sections only, with counts
+of the lines it dropped; with --pid it keeps the details of that process's players. `sample` and
+`dump` refuse an --out that already exists and leave no file when they fail.
+
 `read` prints the 10 result rows of trial.md section 4 and a RUN line, and exits 0 (Pass),
 1 (Fail) or 2 (Can't check yet). It exits 3 with no RUN line on a usage error, including a
---min-window below 3 600 s when the run is not proven to be on the emulator. `sample` writes
-only its --out file, refuses an --out that already exists, and leaves no file when it fails.
-`inspect` is the tool check of trial.md 3.1b: it lists which files it can read and judges nothing;
-it never prints a result row or a RUN line, and exits 0 (all readable) or 2.
+--min-window below 3 600 s when the run is not proven to be on the emulator. `inspect` is the tool
+check of trial.md 3.1b: it lists which files it can read, prints the trace report of the filtered
+dumps and judges nothing; it never prints a result row or a RUN line, and exits 0 (all readable)
+or 2. Every command exits 3 on Ctrl-C, with the kind of stop only.
 """
 
 import argparse
@@ -461,6 +472,12 @@ class Filtered(object):
         for s in SECTIONS:
             spans.setdefault(s, [])
         in_section = set(n for span in spans.values() for n in span) | set(at.values())
+        # The activity log ends at its first blank line. AOSP prints the end marker right after it; any
+        # other line there may be more of the log, hidden behind a blank line: the section is unread.
+        act = spans["activity"]
+        after_act = next((n for n in range((act[-1] if act else at["activity"]) + 1, len(lines)) if lines[n].strip()), None)
+        if after_act != at["end"]:
+            self.counts["activity"][3] += 1
         # The run's numbers: --pid, and the uids and piids of the lines that hold it.
         players = [(n, RAW_PLAYER.fullmatch(lines[n])) for n in spans["players"]]
         news = [RAW_NEW_PLAYER.fullmatch(lines[n]) for n in spans["activity"]]
@@ -549,13 +566,14 @@ class Filtered(object):
         c = self.counts[s]
         c[0] += 1
         body = x[LOG_TIME.match(x).end():] if LOG_TIME.match(x) else x
-        mine = any(int(v) in self.run_numbers for v in WHOLE_NUMBER.findall(body))
+        mine = PKG in body or any(int(v) in self.run_numbers for v in WHOLE_NUMBER.findall(body))
         if mine:
             c[1] += 1
             if any(w in body.lower() for w in ABOUT_A_MUTE):
                 c[2] += 1
         if unread:
             c[3] += 1
+        return mine
 
     def read_hardening(self, lines, span):
         for n in span:
@@ -563,7 +581,9 @@ class Filtered(object):
             if m:
                 self.kept["hardening"].append("%s focus denied uid:%s%s" % (m.group(1), m.group(2), " (run)" if int(m.group(2)) in self.run_uids else ""))
             else:
-                self.drop("hardening", lines[n])
+                mine = self.drop("hardening", lines[n])
+                at = LOG_TIME.match(lines[n])
+                self.kept["hardening"].append("%s line in another form%s" % (lines[n][:at.end() - 1] if at else "no time", " (run)" if mine else ""))
 
     def read_players(self, lines, players, pid):
         for n, m in players:
@@ -659,6 +679,7 @@ def filter_dump(text, phone_time, pid):
 F_DROPPED = re.compile(r"dropped: (%s) (\d+) of the run (\d+) about a mute (\d+) unread (\d+)" % "|".join(SECTIONS))
 F_OUTSIDE = re.compile(r"dropped: outside (\d+)")
 F_FOCUS = re.compile(T + r"focus denied uid:(\d+)(?: \(run\))?")
+F_OTHER = re.compile(r"(\d{2}-\d{2} \d{2}:\d{2}:\d{2}:\d{3}|no time) line in another form( \(run\))?")
 F_RUN_PLAYER = re.compile(r"AudioPlaybackConfiguration piid:(\d+) u/pid:(\d+)/(\d+) state:([a-z]+) mutedState:(\S+(?: \S+)*)")
 F_PLAYER = re.compile(r"AudioPlaybackConfiguration piid:(\d+) u/pid:(\d+)/(\d+)")
 F_FADED = re.compile(r"uid:(\d+) piids:(\d+(?:,\d+)*)?")
@@ -689,6 +710,7 @@ class FilteredDump(object):
         self.dropped = {}
         self.outside = None
         self.focus, self.players, self.faded, self.events = [], [], [], []
+        self.other = []  # hardening lines in another form: (log time or None, of the run)
         self.lists = dict((s, []) for s in ("callring", "banned", "awaiting"))
         if not text or not text.strip():
             self.problem = "missing or empty"
@@ -762,6 +784,10 @@ class FilteredDump(object):
             m = F_FOCUS.fullmatch(x)
             if m:
                 self.focus.append((m.group(1), int(m.group(2))))
+                return True
+            m = F_OTHER.fullmatch(x)
+            if m:
+                self.other.append((None if m.group(1) == "no time" else m.group(1), bool(m.group(2))))
             return bool(m)
         if s == "players":
             m = F_RUN_PLAYER.fullmatch(x)
@@ -827,6 +853,7 @@ class Sdk35Pair(object):
         self.mine, self.piids, self.uids = [], set(), set()
         self.muted, self.waits, self.sources = [], [], {}
         self.elapsed = None
+        self.lost = []
         self.hardening_new = 0
         if self.after.problem:
             self.problem = "dumpsys audio file after the run: %s" % self.after.problem
@@ -873,19 +900,26 @@ class Sdk35Pair(object):
             self.waits.append("the dump after the run lists no player of the run's process: wrong file, taken after Stop, or taken without --pid")
         if not before.problem and (any(p[2] == pid for p in before.players) or any(e[1] in ("new", "fadeout") and e[2][2] == pid for e in before.events)):
             self.waits.append("the dump before the install already shows pid %d: the two files may be swapped" % pid)
-        lost = sorted(p[0] for p in mine if p[0] not in set(e[2][0] for e in begun))
+        self.lost = lost = sorted(p[0] for p in mine if p[0] not in set(e[2][0] for e in begun))
         if lost:
             self.waits.append("the playback activity log no longer holds the start of player %s: events of the run may have been pushed out" % ",".join(str(q) for q in lost))
-        unread = [(s, after.dropped[s][3]) for s in ("players",) + LISTS if after.dropped[s][3]]
+        unread = [(s, after.dropped[s][3]) for s in ("players",) + LISTS + ("activity",) if after.dropped[s][3]]
         if unread:
             self.waits.append("the dump after the run has %d unread lines in %s" % (sum(c for _, c in unread), ", ".join(s for s, _ in unread)))
-        about = [(s, after.dropped[s][2]) for s in SECTIONS if after.dropped[s][2]]
+        about = [(s, after.dropped[s][2]) for s in SECTIONS if s != "hardening" and after.dropped[s][2]]
         if about:
             self.waits.append("the dump after the run dropped %d lines of the run about a mute, a ban or a fade, in %s" % (sum(c for _, c in about), ", ".join(s for s, _ in about)))
         old = set(before.focus) if not before.problem else set()
-        self.hardening_new = sum(1 for f in after.focus if f[1] in uids and f not in old)
-        if self.hardening_new:
-            self.waits.append("%d new hardening lines of the run's uid in the dump after the run" % self.hardening_new)
+        focus_new = sum(1 for f in after.focus if f[1] in uids and f not in old)
+        if focus_new:
+            self.waits.append("%d new hardening lines of the run's uid in the dump after the run" % focus_new)
+        # A hardening line of the run in a form the reader does not know: new unless the dump before
+        # the install holds a hardening line of the same log time (to the millisecond).
+        old_times = set(o[0] for o in before.other if o[0]) if not before.problem else set()
+        other_new = sum(1 for o in after.other if o[1] and (o[0] is None or o[0] not in old_times))
+        if other_new:
+            self.waits.append("%d new hardening lines of the run in a form the reader does not know, in the dump after the run" % other_new)
+        self.hardening_new = focus_new + other_new
         if mine and not lost:
             starts = [after.log_time(e[0]) for e in begun if e[2][0] in set(p[0] for p in mine)]
             if after.now is None:
@@ -1377,6 +1411,15 @@ def trace_report(before_text, after_text, pid):
         out.append("trace: run player none")
     for p in pair.mine:
         out.append("trace: run player piid %d state %s muted %s" % (p[0], p[3], " ".join(p[4])))
+    # Whether the start of the run's player is in the playback activity log, and how long before the
+    # dump it was (phone time against the log time): an hour on this phone needs both.
+    if pair.mine:
+        if pair.lost:
+            out.append("trace: run player start not found")
+        elif pair.elapsed is None:
+            out.append("trace: run player start found, dump time not read")
+        else:
+            out.append("trace: run player start found, dump %d s after it" % int(round(pair.elapsed)))
     if not pair.sources:
         out.append("trace: run mute event none")
     for w in sorted(pair.sources):
@@ -1386,7 +1429,8 @@ def trace_report(before_text, after_text, pid):
     out.append("trace: run in call/ring %s" % ("yes" if pair.piids & set(after.lists["callring"]) else "no"))
     out.append("trace: run in faded out %s" % ("yes" if pair.piids & faded else "no"))
     out.append("trace: run in awaiting %s" % ("yes" if pair.piids & set(after.lists["awaiting"]) else "no"))
-    out.append("trace: run hardening lines %d" % sum(1 for f in after.focus if f[1] in pair.uids))
+    out.append("trace: run hardening lines %d" % (sum(1 for f in after.focus if f[1] in pair.uids) + sum(1 for o in after.other if o[1])))
+    out.append("trace: run hardening lines new %d" % pair.hardening_new)
     for s in SECTIONS:
         n, k, m, u = after.dropped[s]
         out.append("trace: dropped %s %d run %d mute %d unread %d" % (s, n, k, m, u))
@@ -1611,6 +1655,15 @@ def read_json(path):
 
 
 def main(argv):
+    """The command line. Ctrl-C stops it with exit 3 and the kind only: a traceback would print the reader's path."""
+    try:
+        return run_command(argv)
+    except KeyboardInterrupt:
+        sys.stderr.write("trial_read: stopped: interrupted\n")
+        return USAGE
+
+
+def run_command(argv):
     ap = Args(prog="trial_read")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("sample")
