@@ -1,8 +1,10 @@
 # Architecture Blueprint: probe-trial-reader-muting
 
+Revised 2026-12-31 after the oracle's and the tester's reviews of f92abbc, the lead's decisions Q1 to Q8 and the scope cuts, and the qn-probe-35 capture ([analysis](analysis.md)).
+
 ## Design Summary
 
-The reader learns a second `dumpsys audio` form for SDK 35 and 36. It captures each dump itself through a filter that keeps only the probe's lines and fixed words and numbers, and reaches the phone by a serial it reads and never writes. `trial.md` loses every setting-changing command, gains a settings table, the statements on Android 17 and on Can't check yet, the volume read, and a short first phone run. All three files move to `probe/trial/`. [analysis](analysis.md) has the code facts and the AOSP citations.
+At SDK 35 the reader judges Hardening from two filtered Android 15 dumps, in the early or the late form, and needs the Owner's typed `--hand-mute-seen yes` for a Pass. Every other SDK below 37 reads Can't check yet; nothing reads "n/a". A new `dump` command runs `dumpsys audio` itself and writes only the probe's lines, rebuilt from their parts, and the numbers of other players. A new `pick` command finds the one USB phone by its transport id and checks its model and SDK; every phone command uses `adb -t`. `trial.md` keeps only allowed read commands for agents, gains one settings table set by the Owner's hand, two spot listening answers, a first phone run in place of 3.1b, and the statements below. The three files move to `probe/trial/`. SDK 37 keeps its rules and its raw dumps.
 
 ## File Blueprint
 
@@ -16,245 +18,281 @@ The reader learns a second `dumpsys audio` form for SDK 35 and 36. It captures e
 ### Files to MODIFY
 | File | Modifications | Phase |
 |------|---------------|-------|
-| `probe/trial/trial_read.py` | Form B, no "n/a", the two lists, `dump`, `usb-serial`, serial in `sample`, phone time, `events_dropped`, trace report in `inspect` | 2 to 4 |
-| `probe/trial/trial_read_test.py` | New cases; the runner refuses skipped cases and reports named cases | 1 to 5 |
-| `probe/trial/trial.md` | Sections 3, 4 and 5 as below | 5 |
+| `probe/trial/trial_read.py` | The Android 15 forms at SDK 35; no "n/a"; `pick`, `dump`, `sample --transport`; Heard during the hour; `--hand-mute-seen`; the trace report; `events_dropped` | 2 to 4 |
+| `probe/trial/trial_read_test.py` | Two old cases rewritten; new cases; the runner | 1 to 5 |
+| `probe/trial/trial.md` | Sections 3, 4 and 5 as below; the link to `criteria.json` (old line 102) | 5 |
 | `.dev/changes/probe-audio-service/{proposal,blueprint,tasks,design}.md`, `specs/probe-audio/spec.md` | Links and `$READER` paths point to `probe/trial/` | 1 |
 | `.dev/project.md` | `probe/trial/` row; `python3 -I probe/trial/trial_read_test.py` as a probe-only command | 1 |
 
+Not changed here: `.dev/changes/probe-audio-service/criteria.json`, which stays the record of the merged contract, and the command path at old `trial.md:91` inside a code block, which the archive PR of `probe-audio-service` fixes (Q8).
+
 ## Data Model and Interface Changes
 
-### Reader command line (additive; `read` and `inspect` keep their arguments)
-- `usb-serial`: reads `adb devices -l` from standard input. It prints the serial of the one USB phone, and nothing else, only when:
-  - exactly one line has a `usb:` field;
-  - that line's state is `device`;
-  - standard output is not a terminal.
+### Reader command line
+- **`pick --model <model> --sdk <n>`**:
+  1. Runs `adb devices -l` and keeps the output in memory.
+  2. Requires exactly one line that has a `usb:` field, state `device`, a `transport_id:<n>`, and a first word that does not start with `emulator-`. Otherwise it exits 3.
+  3. Runs `adb -t <n> shell getprop ro.product.model` and `adb -t <n> shell getprop ro.build.version.sdk`, and compares them with `--model` and `--sdk`. Otherwise it exits 3.
+  4. Prints `<n>` and nothing else.
 
-  Otherwise it prints nothing on standard output, prints a reason without any serial on standard error, and exits 3. An emulator line (`emulator-<port>`, no `usb:`) or a TCP device (no `usb:`) is not counted.
-- `dump --target device|emulator --out <file> [--pid <pid of sample A>]`:
+  A reason names the step and the kind of error only (`no authorised USB phone`, `more than one USB phone`, `model differs`, `SDK differs`, `adb failed`). It never holds the serial, the model read, or the text of an exception.
+- **`dump --transport <n> --out <file> [--pid <pid of sample A>]`**:
   1. Refuses an `--out` that exists, before any adb call.
-  2. Reads `adb devices -l` itself with the rule of `usb-serial`, keeping the serial in memory (`device`), or uses `-e` (`emulator`).
-  3. Runs `adb -s <serial> shell date '+%Y-%m-%d %H:%M:%S'`, then `adb -s <serial> shell dumpsys audio`, both into memory.
-  4. Writes the filtered text, below, with mode `x`, and prints one summary line: the form, the counts kept and dropped per section, and nothing of the dump.
+  2. Runs `adb -t <n> shell date '+%Y-%m-%d %H:%M:%S'`, then `adb -t <n> shell dumpsys audio`. Both stay in memory, decoded as UTF-8 with replacement.
+  3. Writes the filtered text (below) with mode `x`, and prints one summary line: the form, the kept and dropped counts per section.
 
-  A failed adb call writes no file.
-- `sample --target device` uses the same serial rule in place of `-d`.
-- `inspect` gains the trace report (first phone run) and an optional `--dumpsys-audio-mute <file>`.
+  When adb fails or times out, nothing is written, and the reason is the step and the kind of error. `dump` never calls `adb devices`.
+- **`sample --transport <n>`** replaces `--target device`. `sample --target emulator` stays as it is.
+- **`read`** gains:
+  - `--heard-min20 yes|no` and `--heard-min40 yes|no`;
+  - `--hand-mute-seen yes|no`.
 
-### The filtered dump (format 1)
-Line 1 is `QN filtered dumpsys audio 1`. Line 2 is `phone time: <YYYY-MM-DD HH:MM:SS>`, from the `date` call just before the dump. Next come the `dropped` count lines (below). After them, the dump's own lines, in their own order and only these:
+  Any other value is a usage error, exit 3.
+- **`inspect`** prints the trace report for the dump it is given. It is run once per dump. The `inspect` export line drops the maker, the model and the run id. Every report line starts with `trace:`.
+- **One adb function.** Every adb call goes through `adb_run(args)`. The cases replace it with a stub that records its arguments. The only argument lists it may receive are `["devices", "-l"]`, lists starting `["-t", "<n>"]`, and lists starting `["-e"]` for `--target emulator`.
 
-| Kept line | When | Form |
+### The filtered dump (format 1, Android 15 only)
+The first lines are:
+1. `QN filtered dumpsys audio 1`.
+2. `phone time: <YYYY-MM-DD HH:MM:SS>`, from the `date` call just before the dump.
+3. `form: early`, `form: late` or `form: unknown`.
+4. One `dropped:` line per section (below).
+
+Then come the read sections, in the dump's order. Each section ends with one blank line, and blank lines are not counted as dropped. Every kept line is matched in full and rebuilt from its matched parts; no text is copied.
+
+**The form.** The dump is in an Android 15 form when these headings each appear exactly once, in this order:
+1. `Events log: Hardening enforcement`;
+2. `  players:`;
+3. `  banned uids:`;
+4. `Events log: playback activity as reported through PlayerBase`;
+5. `  allowed capture policies:`, the one end marker.
+
+`  faded out players piids:`, `  muted player piids due to call/ring:` and `  muted players (piids) awaiting device connection:` are read where they are, between `players:` and the activity log. `Audio routes:` and `Absolute volume devices…` are not required. The form is `early` when the run player line has `deviceId:` and `late` when it has `deviceIds:`. Anything else (a dump with a `## Hardening enforcement` heading, any other order, a second copy of a heading, no end marker, a cut or timed-out dump) is `form: unknown`, and only lines 1 to 3 are written.
+
+**Kept lines.**
+
+| Section | Source line | Written as |
 |---|---|---|
-| `Current time: …` | the form of 17 (`android-17.0.0_r2 AudioService.java:15006`) | word for word, only if it matches the known form |
-| Headings: `## Hardening enforcement`, `# Native state caching`, `players:`, `banned uids:`, `### Playback activity` (form A, SDK 37+); `Events log: Hardening enforcement`, `Audio routes:`, `players:`, `banned uids:`, `Events log: playback activity as reported through PlayerBase`, `Absolute volume devices with their volume driving streams:` (form B, SDK 35 and 36); and in both forms `muted player piids due to call/ring:` and `faded out players piids:` | always | word for word (the banned uids and the call/ring piids on the heading line are numbers, kept) |
-| A player line under `players:` | every player | rewritten to `AudioPlaybackConfiguration piid:<n> u/pid:<uid>/<pid> state:<word> mutedState:<words>`; the words come from the fixed list of `AudioPlaybackConfiguration.java` (15 r36 `:912-940`), anything else drops the line |
-| Banned uids and call/ring piids | always | numbers only |
-| A faded-out entry | always | rewritten to `uid:<uid> piids:<n>[,<n>…]` |
-| Playback activity: `new player`, `player piid:<n> event:muted updated source:<words>`, `call: muting piid:<n> uid:<uid>`, `call: unmuting piid:<n>`, `not starting piid:<n>, is banned`, `banning uid:<n>`, `unbanning uid:<n>`, `releasing player piid:<n>, uid:<n>` | the probe's `new player` (its `package:` is the probe) word for word; another app's as `<time> new player piid:<n> uid/pid:<uid>/<pid> package:(other app) `; the others word for word, since they hold only numbers and fixed words | |
-| Other playback activity lines of the run (`player piid:<run piid> event:<state>` and the like) | their form is in a fixed list | word for word |
-| A hardening line | names the probe's package or the run's uid (form A: the `AudioHardening` forms; form B on 16: the same; on 15: `Focus request DENIED for uid:<run uid> …`) | word for word |
-| A hardening line of another app in a known form | always | `<time> (other app)`: the time keeps the before/after comparison and the 50- or 20-line count; the name goes |
+| Hardening log | `<time> Focus request DENIED for uid:<uid> …` | `<time> focus denied uid:<uid>`; the run's uid is marked `(run)` |
+| `players:` | `[(not logged)]  AudioPlaybackConfiguration piid:<n> deviceId:<d>\|deviceIds:[…] type:… u/pid:<uid>/<pid> state:<w> … mutedState:<words> …`, the run's (its pid is `--pid`) | `AudioPlaybackConfiguration piid:<n> u/pid:<uid>/<pid> state:<w> mutedState:<words>`. A word in neither list is written as `(unknown)` |
+| `players:` | the same, of another process | `AudioPlaybackConfiguration piid:<n> u/pid:<uid>/<pid>` |
+| `faded out players piids:` | `\t uid:<uid> piids:piid: <n> …`, or a uid with no piid | `uid:<uid> piids:<n>[,<n>…]` |
+| call/ring, awaiting | the piid list | the piids, numbers only |
+| `banned uids:` | the uid list | the uids, numbers only; `10123(com.x)` and other forms are dropped |
+| Activity log | `<time> new player piid:<n> uid/pid:<uid>/<pid> …` (with or without `package:`) | `<time> new player piid:<n> uid/pid:<uid>/<pid>` |
+| Activity log | `<time> player piid:<n> event:muted updated source:<words>` | the same, with an unknown word written as `(unknown)` |
+| Activity log | `call: muting piid:<n> uid:<uid>`, `call: unmuting piid:<n>`, `not starting piid:<n>, is banned`, `banning uid:<n>`, `unbanning uid:<n>`, `releasing player piid:<n>, uid:<uid>`, `fading out player piid:<n> uid/pid:<uid>/<pid> …` | rebuilt from the time and the numbers |
+| Activity log | `<time> player piid:<run piid> event:<word>` of a run player, from the fixed event list | the same |
 
-Every other line under one of these headings is dropped and counted. Each count is one line, `dropped: <section> <n> of the run <k> about a mute <m>`, where:
-- *of the run* means the line holds the probe's package, or the run's uid, pid or piid as a whole number (the uid, pid and piids come from `--pid` and the run's player and `new player` lines);
-- *about a mute* means it also holds `mut`, `ban` or `fade`.
+The early mute words are `master streamVolume streamMute appOps clientVolume volumeShaper` (`android-15.0.0_r1 AudioPlaybackConfiguration.java:840-861`). The late words add `opPlayAudio portVolume opControlAudio` in place of `appOps` (`android-15.0.0_r36 AudioPlaybackConfiguration.java:912-940`). The event source words are the same lists with `masterMute`, plus `none` (`PlaybackActivityMonitor.java`, cited in [analysis](analysis.md)).
 
-Lines outside these sections are dropped and only counted in one total. A dump whose headings are not one of the two forms is written as line 1, line 2 and `form: unknown` with its counts. Nothing of its text is written.
+**Dropped lines.** Every other line of a read section is dropped. Each section has one count line: `dropped: <section> <n> of the run <k> about a mute <m>`, where:
+- *of the run* means the line holds the run's pid, uid or a run piid as a whole number;
+- *about a mute* means it also holds `mut`, `ban` or `fad`.
 
-### Hardening rules (the reader, `hardening_row` and `DumpPair`)
-- **Form** comes from the SDK of the export's `device` record:
-  - 37 or above: form A, as today.
-  - 35 and 36: form B.
-  - below 35, or no record: Can't check yet, with "no dump form known for SDK n". Never "n/a", never Pass.
-- **Form B completeness:** each heading of form B appears once, in this order: hardening log, `Audio routes:`, `players:`, `banned uids:`, playback activity log, `Absolute volume devices…`. There is no `DUMP TIMEOUT`, and both files are filtered dumps whose `dropped: players` is 0.
-- **Dump time:**
-  - Form A uses `Current time`, as today.
-  - Form B uses `phone time` (one line, readable); it is taken before the dump, so it errs early.
-  - The rule "from the run player's `new player` to the dump at least W1 − last `track` before W0 − 2 s" is unchanged.
-- **The full log:** 50 lines at SDK 36 and 37+ (`android-16.0.0_r4 AudioService.java:13338`, 17 as today), 20 at SDK 35 (`android-15.0.0_r36 HardeningEnforcer.java:48`). The playback activity log keeps 100 events in every form.
-- **Fail**, at every SDK from 35, and before any reason to wait (the order of today):
-  - every trace judged today;
-  - a run piid in `muted player piids due to call/ring:` (Q6);
-  - the run's uid in `faded out players piids:` (Q6);
-  - at SDK 35, a new `Focus request DENIED for uid:<run uid>` line. It cannot happen while the probe requests no focus; it is read for the same reason as the 17 focus line.
-- **Can't check yet:**
-  - each `dropped` count of the run about a mute in the dump after the run (as `trial_read.py:348-349` does for an unknown line today);
-  - an unknown form;
-  - every wait of today.
-- A raw dump (no line 1 of format 1) is still read with the same rules, so the existing cases stay as they are. `trial.md` never makes one.
+A `players:` line or a list line whose piid or u/pid cannot be read is counted as `unread`. Lines outside the read sections are counted in one total. Nothing of a dropped line is written.
+
+### Hardening rules
+- **By SDK**, from the export's `device` record:
+  - 37 or above: as today, from raw dumps.
+  - 35: from two filtered dumps, as below.
+  - 36, below 35, or no record: Can't check yet, "not judged at SDK n". Never "n/a".
+- **SDK 35, Fail**, before any reason to wait, from the dump after the run:
+  - the run player's `mutedState` other than `none`, or `(unknown)`;
+  - a mute event of a run piid with a source other than `none`, or `(unknown)`, also when a later event reads `none`;
+  - `call: muting` of a run piid;
+  - the run's uid in `banned uids:`, or `banning uid:` of it;
+  - `not starting piid:<n>, is banned` of a run piid;
+  - a run piid in the call/ring, faded-out or awaiting lists;
+  - `fading out player piid:` of a run piid.
+- **SDK 35, Can't check yet:**
+  - either dump missing, not format 1, or `form: unknown`;
+  - the forms of the two dumps differ;
+  - no run player under `players:`;
+  - `phone time` missing or unreadable, or the dump after the run taken before W1 − 2 s by the same time rule as today, with `phone time` in place of `Current time`;
+  - an `unread` count above 0 in `players:` or in a list;
+  - a dropped line of the run about a mute;
+  - a hardening line with the run's uid;
+  - `--hand-mute-seen` missing or `no`.
+- **SDK 35, Pass:** none of the above.
+- **SDK 37:** the old rules. The three lists, the `fading out` line and `--hand-mute-seen` are not read.
+
+There is no full-log rule at SDK 35 (the Android 15 hardening log holds only refused focus requests), and no Fail rule for `Focus request DENIED`.
+
+**Why not "a `source:` line of the run" for Pass.** The oracle asked that a Pass below 37 need at least one `event:muted updated source:` line of the run player, as evidence that the mute reporter works. On qn-probe-35 (early form, `AE3A.240806.043`), a normal start logs no such line; the first one comes with the first mute. That rule would make every healthy hour Can't check yet on this form. The evidence of the reporter is instead the Owner's typed `--hand-mute-seen yes`, from the first phone run, where a hand mute must show the run's `streamVolume` event in the trace report.
+
+### Heard during the hour
+- `--heard-min20` and `--heard-min40`: the Owner listens at about minutes 20 and 40 of the window, without touching the phone.
+- A `no` makes Heard Fail at every SDK.
+- A missing answer makes Heard Can't check yet below SDK 37, and changes nothing at SDK 37 and above.
 
 ### Other reader fixes
-- `events_dropped` in sample A or B that is missing, `null`, a bool or not a whole number counts as a drop: Window reads Can't check yet (review of 804c68e, point 3).
+- `events_dropped` in sample A or B that is missing, `null`, a bool or not a whole number leaves Window at Can't check yet (review of 804c68e, point 3). This also applies at SDK 37: it is stricter, and real samples always hold a whole number.
+- `adb_run` decodes with replacement.
 
 ### trial.md
 
-**One USB phone.** The names block defines one function. Every phone command is `qn_adb …`; no `adb -d` is left. The emulator steps keep `adb -e`, and in section 5 the row "`adb -d` → `adb -e`" becomes "`qn_adb` → `adb -e`".
+**Reaching the phone.** The names block holds:
 
 ```
-qn_adb() { local s; s=$(adb devices -l | python3 -I "$READER" usb-serial) || { echo "stop: exactly one authorised USB phone must be attached" >&2; return 1; }; adb -s "$s" "$@"; }
+QN_MODEL='<typed at run time>'; QN_SDK='<typed at run time>'
+QN_T=$(python3 -I "$READER" pick --model "$QN_MODEL" --sdk "$QN_SDK")
+qn_adb() { [ -n "$QN_T" ] || { echo "stop: no phone picked" >&2; return 1; }; adb -t "$QN_T" "$@"; }
 ```
 
-The serial lives only in the local variable for one call. Every call reads it again, so a replug or a second phone attached later stops the next step. The guide forbids `set -x` and `bash -x` in the phone steps. It never prints or saves `adb devices` output.
+- `pick` runs right before the first install, uninstall or run command.
+- A step whose command fails because the connection is lost stops. Nobody looks for another device.
+- The id changes at a replug. The guide runs `pick` again at exactly one written place, after the replug of 3.8 (and of the first phone run), with the same checks. No other step reads a new id.
+- The guide never prints or saves `adb devices` output. It has no `adb -d`.
+- The emulator steps keep `adb -e`. In section 5 the row "`adb -d` → `adb -e`" becomes "`qn_adb` → `adb -e`".
 
-**Settings table** (one table, section 3.1). Agents run only read commands (`settings get`, `getprop`, `cmd media_session volume --get`, `logcat -g`, `date`, `dumpsys … | grep`, `am get-standby-bucket`, `cmd appops get`, `content query`/`read`). The other commands that touch the phone and change no setting (`install`, `uninstall`, `am start`, the PLAY and STOP broadcasts) stay, as O4 allows.
+**Allowed commands.** Every `qn_adb` command in section 3, in a code block or inline, starts with one of:
+- `install`, `uninstall`;
+- `logcat -d`, `logcat -g`;
+- `shell getprop`, `shell settings get`, `shell date`, `shell cat /proc/uptime`;
+- `shell dumpsys package`, `shell dumpsys activity services`, `shell dumpsys meminfo`, `shell dumpsys battery` (no further word), `shell dumpsys power`, `shell dumpsys deviceidle whitelist` (no further word);
+- `shell am start`, `shell am broadcast` of the PLAY or STOP action, `shell am get-standby-bucket`;
+- `shell cmd media_session volume --stream 3 --get`, `shell cmd appops get`;
+- `shell content query`, `shell content read`.
+
+**Settings table** (section 3.1). The Owner sets and restores every row by hand.
 
 | Setting | Value for the trial | Why it is needed | Who sets it | How to put it back |
 |---|---|---|---|---|
 | Developer options, USB debugging | on | adb reaches the phone | the Owner, by hand | the Owner, to the recorded state; revoke the Mac's authorisation if it was new, before turning Developer options off |
-| Screen lock | the Owner's own, unchanged | the keyguard must lock for Window; nobody sets, changes or clears it, and without one the trial does not run | nobody | nothing to put back |
 | Power button instantly locks | on | the keyguard locks at the power press, so W0 is found | the Owner, by hand | the Owner, to the recorded value |
-| Airplane mode | on | no call can mute the player (`call: muting`), and no network can set the clock or zone (clock rule) | the Owner, by hand | the Owner, to the recorded value |
-| Bluetooth | off | a Bluetooth audio device would take the route (Route row) | the Owner, by hand | the Owner, to the recorded value |
-| Wi-Fi | off (Q3) | network time could move the clock; O4 | the Owner, by hand | the Owner, to the recorded value |
-| Media volume | the level agreed with the Owner (Q10 of `probe-audio-service`) | the Owner must hear it, and Volume needs v > 0 | the Owner, by hand, with the volume keys | the Owner, to the recorded index |
+| Airplane mode | on | no call can mute the player, and no network can set the clock or zone | the Owner, by hand | the Owner, to the recorded value |
+| Bluetooth | off | a Bluetooth audio device would take the route | the Owner, by hand | the Owner, to the recorded value |
+| Wi-Fi | off (Q3) | network time could move the clock | the Owner, by hand | the Owner, to the recorded value |
+| Media volume | the level agreed with the Owner | the Owner must hear it, and Volume needs v > 0 | the Owner, by hand, with the volume keys | the Owner, to the recorded index |
+| Auto Blocker (Samsung) | off, only if USB debugging is greyed out or the install is blocked | it blocks USB commands and app installs from outside the store | the Owner, by hand | the Owner, back on |
 
-The table also lists what is dropped, and why:
-- **Do Not Disturb** (Q2): airplane mode keeps calls and messages out, and Do Not Disturb can itself silence media.
-- **The logcat buffer sizes** (`logcat -G`):
-  - The crash baseline is taken right before the install.
-  - A crash changes the PID, which fails Survival on its own.
-  - `logcat-probe.txt` is recorded, not judged.
-  - `-G` writes a lasting setting.
+Below the table:
+- The screen lock is not a setting of the trial. Nobody sets, changes or clears it. Without one the trial does not run.
+- Dropped: **Do Not Disturb** (Q2). Airplane mode keeps calls and messages out, and Do Not Disturb could itself silence media. `zen_mode` is only read and written on the sheet; a value other than 0 means the Owner's own Do Not Disturb is on, and the Owner checks that it lets media play before Play, or Heard can read Fail.
+- Dropped: **the logcat buffer sizes** (`logcat -G`). The crash baseline is taken right before the install, a crash changes the PID and fails Survival on its own, and `-G` writes a lasting setting.
+- The Owner checks that no alarm or timer is due in the next 80 minutes: it would turn the screen on and end the window early.
+- The Owner's consent covers this table as it is now: O4 named Do Not Disturb, which is dropped.
 
-Read-only checks with no change: screen timeout, battery saver (`settings get global low_power`), standby bucket, background app-op, battery whitelist.
-
-**Volume (item 6).**
-1. In 3.2, `qn_adb shell cmd media_session volume --stream 3 --get` (fallback: the volume panel). The runner writes the index and compares it with the agreed level.
-2. If they differ, the Owner changes it by hand, and the runner reads it again. The step goes on only when they are equal.
+**Volume.**
+1. In 3.2, `qn_adb shell cmd media_session volume --stream 3 --get` (fallback: the volume panel). The runner records the index and compares it with the agreed level.
+2. If they differ, the Owner sets it by hand, and the runner reads it again. The step goes on only when they are equal.
 3. In 3.6, after sample A, the same read again.
-4. The Volume row prints v from the export, and the runner compares it with the sheet.
 
-**Statements (item 5)**, at the top of section 3 and in section 4:
-- The 60-minute trial must not run on a phone below Android 17 until `probe-trial-reader-muting` is merged.
+**Statements**, at the top of section 3 and in section 4:
+- Below Android 17, use only a reader that has the `dump` command and never prints n/a. A Hardening row that reads `n/a` marks the old reader: that hour is void.
 - A Hardening row at Can't check yet makes `RUN: Can't check yet`: the trial is then not a pass, whatever the other rows say.
-- On the Galaxy S21 Ultra, Android 15, the Hardening row reads only what the AOSP 15 forms print. No dump of that phone or of any Android 15 or Samsung device has been read yet, and One UI may print other forms or silence a player without a trace.
+- No dump of an Android 15 phone or of a Samsung device has been read; the early form comes from the qn-probe-35 AVD and AOSP, the late form from AOSP only. One UI may print other forms, or silence a player without a trace.
+- The hand mute proves the reporting path for a volume mute only. It does not prove that Samsung has no silent path of its own.
+- The typed inputs are the four listening answers and `--hand-mute-seen` (old line 11).
 
 **Dumps.**
-- 3.3 and 3.9 call `python3 -I "$READER" dump --target device --out "$D/dumpsys-audio-before.txt"` and `… --pid "$PID" --out "$D/dumpsys-audio.txt"`. The raw dump is never saved.
-- `read` takes both dump arguments at every SDK; the line "Leave out both `--dumpsys-audio` arguments below SDK 37" goes.
-- The filtered files are still deleted after the reading. They hold the run's numbers and timestamps, but no other app's name.
+- 3.3 and 3.9 run `python3 -I "$READER" dump --transport "$QN_T" --out "$D/dumpsys-audio-before.txt"` and `… --pid "$PID" --out "$D/dumpsys-audio.txt"`. The raw dump is never saved.
+- `read` takes both dump arguments at SDK 35 and at 37 and above.
+- The filtered files are still deleted after the reading.
 
-**What Hardening reads (section 4)** gains a part *Below SDK 37*, with each trace and its AOSP citation ([analysis](analysis.md)). The *Not judged* part takes the reviewer's sentence: "Ducking and unducking lower the volume without muting; a fade that ends in silence and is logged as `volumeShaper` is a mute."
+**What Hardening reads (section 4)** gains a part *At SDK 35*, with each trace and its AOSP file and tag. The *Not judged* part takes the reviewer's sentence: "Ducking and unducking lower the volume without muting; a fade that ends in silence and is logged as `volumeShaper` is a mute."
 
-**First phone run** (new section 3.1b, replacing the tool check; Q7). What it proves:
-- that the reader can read every file of this phone;
-- which dump form this phone prints;
-- whether the run's player, its `new player` line and its `source:none` event appear;
-- whether a short locked, unplugged span leaves any mute trace;
-- with the Owner's hand mute (Q5), whether this phone reports a real mute at all.
+**Listening.** At about minutes 20 and 40 of the window the Owner listens without touching the phone, and the runner writes "heard min20" and "heard min40" on the sheet.
 
-It judges nothing and never prints a RUN line.
+**First phone run** (section 3.1b, replacing the tool check; Q7). It judges nothing and prints no RUN line. What it proves:
+- that the reader can read every file of this phone, and which Android 15 form it prints;
+- whether the run's player and its `new player` line appear;
+- whether a short locked, unplugged span leaves a mute trace;
+- with the Owner's hand mute (Q5), whether this phone reports a volume mute of the run.
 
-- **Duration:** about 5 minutes of sound. Play, then 30 s to sample A; unplug, wait 5 s, press power; 180 s locked and unplugged; replug, wait 5 s, sample B; the dump; (Q5) unlock, volume to 0 for 10 s and back, wait 10 s, the second dump; Stop; uninstall.
+Its steps:
+- **Duration:** about 5 minutes of sound:
+  1. Play; 30 s to sample A.
+  2. Unplug, wait 5 s, press power; 180 s locked and unplugged.
+  3. Replug, `pick` again, wait 5 s, sample B, the dump after.
+  4. The Owner unlocks, presses volume down to 0, holds 10 s, and back up to the agreed level; wait 10 s; the hand-mute dump.
+  5. Stop; uninstall.
 - **Volume:** the agreed level, read with `--get` before Play and after the hand mute.
-- **What the Owner does:** turns on Developer options and USB debugging; checks the screen lock and "Power button instantly locks"; sets the volume by hand; presses Play if `am start` cannot show the probe; unplugs, presses power and replugs when told; (Q5) the hand mute; after the run, puts each setting back. Airplane mode and the rest of the table are not needed for this run.
-- **What it collects:**
-  - the export, the two samples and the two crash files;
-  - `dumpsys-audio-before.txt`, `dumpsys-audio.txt` and (Q5) `dumpsys-audio-mute.txt`, all filtered;
-  - the `inspect` output with its trace report: per dump, the form, every heading found or missing (fixed names), the number of run players and their `mutedState` words, the run's mute events by source word, whether the run is in the banned, call/ring or faded-out lists, the run's hardening lines by kind, and the dropped counts per section.
+- **What the Owner does:**
+  - turns on Developer options and USB debugging;
+  - checks the screen lock and "Power button instantly locks";
+  - sets the volume by hand;
+  - presses Play if `am start` cannot show the probe;
+  - unplugs, presses power and replugs when told;
+  - the hand mute;
+  - after the run, puts each setting back.
 
-  The trace report holds no serial and no text of the dump, so the Owner may send it to the dev. The files stay on the Owner's Mac.
-- **What it needs from the dev afterwards:** if the form is unknown or a section's dropped count is above 0, the dev reads the counts and line numbers. Then, if needed, a later change adds the real form, with a sample the Owner chose to share.
+  Airplane mode and the rest of the table are not needed for this run.
+- **What it collects:** the export, the two samples, the two crash files, and the three filtered dumps. Then `inspect` twice: with the dump after the locked span, and with the hand-mute dump as `--dumpsys-audio`.
+- **The trace report** of each `inspect`, one `trace:` line per item, fixed words and numbers only:
+  - `trace: form early|late|unknown`;
+  - `trace: heading <name> found|missing`, per required heading;
+  - `trace: run player piid <n> state <w> muted <words>`;
+  - `trace: run mute event source <word> <count>`;
+  - `trace: run in banned|call/ring|faded out|awaiting yes|no`;
+  - `trace: run hardening lines <n>`;
+  - `trace: dropped <section> <n> run <k> mute <m>`;
+  - `trace: run mute seen yes|no`.
+
+  Only `trace:` lines may be sent to the dev. The files stay on the Owner's Mac.
+- **What it decides:** `--hand-mute-seen yes` for the hour only when the hand-mute report shows `run mute seen yes` with source `streamVolume`. If the form is unknown, or a count of the run is above 0, the dev reads the counts, and a later change adds the real form.
 
 ## Errors and Edge Cases
-- No USB phone, two USB phones, one unauthorised or offline: `usb-serial`, `sample` and `dump` exit 3 before any other adb call. No file is written, and no serial is printed.
-- `usb-serial` with a terminal as standard output exits 3, so a bare run cannot show the serial.
-- adb fails or times out during `dump`: exit 3, no file.
-- A dump that is cut, timed out, or in neither form: the filtered file says `form: unknown`. Hardening and `inspect` read Can't check yet.
-- A line of another app in a form the filter does not know: dropped and counted. Under `players:` it stops Hardening (Can't check yet), as today.
-- One UI prints extra lines inside a section: dropped and counted. They block only under `players:`, or when they are lines of the run about a mute.
-- A run whose `new player` line was pushed out: the filter still knows the run's uid and piid from the player line with `--pid`. The reader's waits are unchanged.
-- The phone's clock or zone changes during the run: the clock rule of the sheet, unchanged.
+- No USB phone, two, one unauthorised or offline, one without `transport_id:`, or only an emulator: `pick` exits 3 and prints no id.
+- The wrong model or SDK: `pick` exits 3, and the guide's next step does not run.
+- adb fails in `sample` or `dump`: exit 3, no file, no `adb devices` call, no serial.
+- A dump that is cut, timed out, or of another form: `form: unknown`; Hardening and the trace report read it as such.
+- One UI prints extra lines inside a read section: dropped and counted; they block only as `unread` or as a run line about a mute.
+- A run whose `new player` line was pushed out: the run player line with `--pid` still ties the run.
+- A byte that is not UTF-8: replaced; the line is then dropped if it no longer matches.
 
 ## Testing
 
-All in `probe/trial/trial_read_test.py`, in memory or in temporary folders. adb is replaced by a stub (the test sets `tr.adb_run` to a function), so no case runs adb, Gradle or an emulator.
+All in `probe/trial/trial_read_test.py`, in memory or in temporary folders. The cases replace `adb_run` with a stub; no case runs adb, Gradle or an emulator.
 
-- **Form B fixtures:** synthetic dumps built from the AOSP 15 and 16 forms (headings, logger titles, player, event and list lines as cited), marked in the file as built from source, not captured.
-- **Fail at SDK 35:**
-  - the run player `mutedState:streamVolume`;
-  - a mute event `source:opPlayAudio`;
-  - `call: muting`;
-  - the run uid banned;
-  - a refused start;
-  - a run piid in call/ring;
-  - the run uid faded out;
-  - a new `Focus request DENIED` line of the run uid.
-- **Fail at SDK 36:** a new `AudioHardening background playback muted for` line of the run.
-- **Can't check yet:**
-  - SDK 35 with an unknown heading set;
-  - with headings out of order;
-  - with no run player;
-  - without the phone time;
-  - without the dumps;
-  - with a dropped players line;
-  - with a dropped run line about a mute;
-  - SDK 34;
-  - SDK 24 to 36 with no dump: no value says "n/a" and none reads Pass.
-- **Pass at SDK 35:** a complete, unmuted pair of the right moment. Without it, a reader that always says Can't check yet would pass the cases.
-- **SDK 37 unchanged:**
-  - each existing real-dump case and each Hardening case run raw and filtered, with the same three result rows;
-  - the existing 162 cases unchanged.
-- **Filter:**
-  - names planted on every line kind of the real d1 to d4 and of the form B fixtures (`com.example.private.healthapp`, `ZaloChat`, `Jane's AirPods`, `00:11:22:33:44:55`): none is in the filtered text, in `read`, in `inspect` or in the `dump` summary;
-  - an unknown line is dropped and counted;
-  - every Fail case still fails after the filter;
-  - `dump` writes only `--out` (the temporary folder holds one file), refuses an existing `--out`, and leaves no file when the stub adb fails.
-- **Serial:**
-  - `usb-serial` and the shared parser over zero, one, two, one-unauthorised, one-offline, emulator-plus-phone and TCP-plus-phone listings;
-  - a planted serial is in no output, no file and no reason of `sample`, `dump`, `inspect` or `read`;
-  - a terminal standard output is refused.
-- **trial.md:**
-  - no `adb -d` in the file;
-  - every `adb` in sections 3 and the first phone run goes through `qn_adb`, except its definition;
-  - no line of those sections matches the denylist: `settings put`, `svc `, `cmd connectivity`, `set_dnd`, `--set`, `logcat -G`, `locksettings`, `cmd appops set`, `setprop`, `pm grant`, `pm revoke`, `cmd power`, `input keyevent`, `wm dismiss-keyguard`, `deviceidle whitelist +`;
-  - the settings table has its four columns, and every row's setter is the Owner;
-  - the fades sentence of 804c68e is gone.
-- **Leftovers:**
-  - no `track` before W0;
-  - a second `banned uids:` heading;
-  - headings in the wrong order (form A and form B);
-  - `events_dropped` missing, `null`, text, bool or 1.5 in sample A and in sample B.
-- **Runner:** a skipped case makes it exit 1 with no OK line. With case names as arguments, it runs only those, fails on a name that does not exist, and prints `TRIAL READER CASE OK <name>` for each, then `TRIAL READER NAMED CASES OK <k>`.
+- **Fixtures.**
+  - Early form: the qn-probe-35 dumps, reduced to the probe's lines, the required headings, the end marker and a few other-app lines with their names replaced. They are the main Pass and Fail fixtures.
+  - Late form: synthetic, built from `android-15.0.0_r36`, marked in the file as built from source.
+  - Neither is a phone result.
+- **Fail at SDK 35:** in the early form, the run's `mutedState:streamVolume` and `mutedState:appOps`, `source:appOps`, `source:streamVolume` followed by `source:none`, `call: muting`, the run uid banned, a refused start, a run piid in call/ring, faded-out or awaiting, `fading out` of a run piid, an unknown mute word; in the late form, `mutedState:opPlayAudio`.
+- **Can't check yet:** each SDK 35 case of the spec, including one dump missing (before, after), an early dump taken too early, an `unread` player line, a dropped run line about a mute, and no or `no` `--hand-mute-seen`; SDK 36, 34, 29 and 24, and no device record.
+- **Pass at SDK 35:** an unmuted early pair with `--hand-mute-seen yes`, then the same in the late form.
+- **SDK 37:** the old cases unchanged; a run piid in the call/ring list at SDK 37 reads what it read before.
+- **Filter:** planted names on every kind of kept and dropped line; an unknown line dropped and counted; every SDK 35 Fail fixture also fails after `dump`; `dump` writes only `--out`, refuses an existing one, writes nothing when the stub fails.
+- **Transport:** each `pick` refusal; a planted serial in the listing, the stub's error text and the raised exception, in no file and no printed line; every stub call is `devices -l` or starts with `-t`.
+- **Heard:** `no` at 35 and 37, missing at 35 and 37, a bad value.
+- **trial.md:** the allowlist; the table; the statements; `READER=` names a file that exists; no "n/a" Pass text; no `adb -d`.
+- **Leftovers, trace report, runner:** as the spec says.
 
-By hand, on the phone only: the first phone run (`trial.md`), which shows the real form of the Galaxy S21 Ultra.
+By hand, on the phone only: the first phone run.
 
 ## Implementation Phases
 
 ### Phase 1: Move and runner
-**Tasks**:
-- [ ] 1.1 `git mv` the three files to `probe/trial/`; set `READER=probe/trial/trial_read.py` in `trial.md`; update the links in `.dev/changes/probe-audio-service/` and `.dev/project.md` · check: `node .github/scripts/check-links.cjs`
-- [ ] 1.2 Runner: fail on skipped cases; named-case mode with per-case lines · Test: `probe/trial/trial_read_test.py`
+- [ ] 1.1 Move the three files, fix the links and `.dev/project.md` · check: `node .github/scripts/check-links.cjs`
+- [ ] 1.2 Runner · Test: `probe/trial/trial_read_test.py`
 
-**Completion Criteria**: `python3 -I probe/trial/trial_read_test.py` prints `TRIAL READER CASES OK 162`; the link check passes.
+**Completion Criteria**: the 162 cases pass from `probe/trial/`; the link check passes.
 
-### Phase 2: Hardening below 37
-**Tasks**:
-- [ ] 2.1 Form B in `Dump` (headings, order, logger titles, phone time), the full-log size per SDK, no "n/a", Can't check yet below 35 · Test: `probe/trial/trial_read_test.py`
-- [ ] 2.2 The 15 focus line, the call/ring and faded-out lists, at every SDK from 35 · Test: `probe/trial/trial_read_test.py`
+### Phase 2: Hardening at SDK 35
+- [ ] 2.1 Format 1 read by a new `FilteredDump`; the SDK 35 rules; Can't check yet for 36, below 35 and no record; the two old cases rewritten
+- [ ] 2.2 `--hand-mute-seen`; Heard during the hour
 
-### Phase 3: Filter and serial
-**Tasks**:
-- [ ] 3.1 `filter_dump(text, phone_time, pid)` and format 1, read by `Dump`; raw-versus-filtered cases · Test: `probe/trial/trial_read_test.py`
-- [ ] 3.2 `usb-serial`, the shared serial rule, `dump`, and `sample` without `-d`; adb behind one stub point · Test: `probe/trial/trial_read_test.py`
+### Phase 3: Filter and transport
+- [ ] 3.1 `filter_dump` and `dump`
+- [ ] 3.2 `pick`, `sample --transport`, `adb_run`
 
 ### Phase 4: Leftovers and trace report
-**Tasks**:
-- [ ] 4.1 `events_dropped` fix and the three reviewer cases · Test: `probe/trial/trial_read_test.py`
-- [ ] 4.2 The trace report in `inspect` (fixed words and counts only) · Test: `probe/trial/trial_read_test.py`
+- [ ] 4.1 `events_dropped` and the three reviewer cases
+- [ ] 4.2 The trace report
 
 ### Phase 5: The guide
-**Tasks**:
-- [ ] 5.1 Rewrite `trial.md` sections 3 and 4 and the phone rows of section 5: `qn_adb`, the settings table, no setting-changing command, the statements, the volume read, the first phone run, the fades sentence, what Hardening reads below 17 · Test: `probe/trial/trial_read_test.py` (the `trial.md` checks)
+- [ ] 5.1 `trial.md` sections 3, 4 and 5
 
 ## Risks and Mitigations
 | Risk | Mitigation |
 |------|------------|
-| The Galaxy S21 Ultra prints other forms | Unrecognised forms read Can't check yet; the first phone run reports them before the hour |
-| A silent mute with no trace on One UI | Stated as unknown; Heard stays; Q4 |
-| The filter hides a mute | Every Fail case runs raw and filtered; a dropped run line about a mute reads Can't check yet |
-| The serial leaks | Never in a file, a reason or a summary; `usb-serial` refuses a terminal; `trial.md` forbids `set -x` |
+| The Galaxy S21 Ultra prints a third form | `form: unknown` reads Can't check yet; the first phone run reports the form before the hour |
+| A silent mute with no trace on One UI | Stated as unknown; Heard at four moments; a kill or freeze still fails Survival or Continuity |
+| The filter hides a mute | Every Fail fixture also fails after `dump`; a dropped run line about a mute, or an unread player line, reads Can't check yet |
+| The phone is replugged and gets a new id | `pick` again at one written place, with the model and SDK checks |
+| The reporter does not work on this phone | No Pass without `--hand-mute-seen yes` from the first phone run |
 
 ## Open Questions
-- Q1 to Q8 of [proposal](proposal.md).
+- None of Q1 to Q8; the lead decided them on 2026-12-31 ([proposal](proposal.md)).

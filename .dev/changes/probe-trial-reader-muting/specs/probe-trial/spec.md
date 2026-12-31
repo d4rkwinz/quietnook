@@ -2,126 +2,229 @@
 
 ## ADDED Requirements
 
-### Requirement: Hardening reads the mute traces of Android 15 and 16
-The trial reader SHALL judge Hardening at SDK 35 and 36 from the filtered dumps before the install and after the run, in the form that AOSP `android-15.0.0_r36` and `android-16.0.0_r4` print. A readable mute trace of the run SHALL give Fail. A form the reader does not recognise, a dump without a player of the run, or a dump without a readable phone time SHALL give Can't check yet. Below SDK 35, or without a device record, Hardening SHALL give Can't check yet. Hardening SHALL never read "n/a" and SHALL never read Pass without both dumps.
+### Requirement: Hardening reads the Android 15 traces at SDK 35
+The system SHALL judge Hardening at SDK 35 from the two filtered dumps, before the install and after the run, in either Android 15 form:
+- the early form of AOSP `android-15.0.0_r1` to `r14` and `r24`: `deviceId:`, `appOps`, `new player` without `package:`. This is the main form; qn-probe-35 prints it.
+- the late form of `r20` and `r36`: `deviceIds:`, `opPlayAudio`, `portVolume`, `opControlAudio`, `new player` with `package:`.
 
-#### Scenario: A muted run at SDK 35 fails
-- WHEN the export's device record says SDK 35, and the dump after the run shows the run player with `mutedState:` other than `none`, a mute event of a run player with a source other than `none`, `call: muting` of a run player, the run's uid in `banned uids:`, a refused start of a run player, or a new `Focus request DENIED for uid:` line of the run's uid
+A readable mute trace of the run in the dump after the run SHALL give Fail, before any reason to wait. Pass SHALL need:
+- both dumps complete in an Android 15 form;
+- the run player listed with `mutedState:none`;
+- no mute trace of the run;
+- the dump after the run of the end of the window, by its phone time;
+- the typed answer `--hand-mute-seen yes`.
+
+#### Scenario: A muted run in the early form fails
+- WHEN the device record says SDK 35, and the dump after the run, in the early form, shows any of these:
+  - the run player with `mutedState:streamVolume` or `mutedState:appOps`;
+  - a mute event of a run player with a source other than `none`, also after a later `source:none`;
+  - `call: muting` of a run player;
+  - the run's uid in `banned uids:`;
+  - a refused start of a run player.
 - THEN Hardening reads Fail and the run reads `RUN: Fail`
 
-#### Scenario: A new background mute line at SDK 36 fails
-- WHEN the device record says SDK 36 and the dump after the run holds a new `AudioHardening background playback muted for` line that names the package or the run's uid
+#### Scenario: An unknown mute word of the run fails
+- WHEN the run player's `mutedState:` or a run player's mute event `source:` holds a word that is in neither Android 15 list
 - THEN Hardening reads Fail
 
-#### Scenario: No trace that could show muting at SDK 35 cannot pass
-- WHEN the device record says SDK 35, and a dump is missing, in neither known form, has its headings out of order, lists no player of the run, has no readable phone time, or has a dropped line under `players:`
-- THEN Hardening reads Can't check yet, and the run is not a pass
+#### Scenario: A muted run in the late form fails
+- WHEN the device record says SDK 35, and the dump after the run is in the late form and shows the run player with `mutedState:opPlayAudio`
+- THEN Hardening reads Fail
 
-#### Scenario: An unmuted run at SDK 35 passes
-- WHEN the device record says SDK 35, both filtered dumps are complete in the Android 15 form, the dump after the run lists the run player with `mutedState:none` and is of the end of the window, and no mute trace of the run is in either
+#### Scenario: An unmuted run in the early form passes
+- WHEN the device record says SDK 35, both filtered dumps are complete in the early form, the dump after the run lists the run player with `mutedState:none` and is of the end of the window by its phone time, no mute trace of the run is in either dump, and `--hand-mute-seen yes` is given
 - THEN Hardening reads Pass
 
-#### Scenario: No SDK reads n/a
-- WHEN the device record says any SDK from 24 to 36 and no dump is given
-- THEN Hardening reads Can't check yet, and its value does not contain "n/a"
+#### Scenario: An unmuted run in the late form passes
+- WHEN the same holds for two dumps in the late form
+- THEN Hardening reads Pass
 
-### Requirement: Players silenced by a call or a fade fail
-At SDK 35 and 36, the reader SHALL fail Hardening when a run piid is listed in `muted player piids due to call/ring:` or the run's uid is listed in `faded out players piids:` in the dump after the run. Whether this also holds at SDK 37 and above is open (proposal, Q6).
+### Requirement: Three lists and the fade-out event are read at SDK 35 only
+At SDK 35 the system SHALL fail Hardening when the dump after the run shows any of these:
+- a run piid in `muted player piids due to call/ring:`;
+- a run piid in `faded out players piids:`;
+- a run piid in `muted players (piids) awaiting device connection:`;
+- a `fading out player piid:` line of a run piid.
 
-#### Scenario: A run player muted for a call fails
-- WHEN the device record says SDK 35 or 36 and the dump after the run lists a run piid in `muted player piids due to call/ring:`
+At SDK 37 and above these lists and lines SHALL NOT be read, so the rules of SDK 37 stay as they are.
+
+#### Scenario: A run player silenced by a call, a fade or a device wait fails at SDK 35
+- WHEN the device record says SDK 35 and the dump after the run lists a run piid in one of the three lists, or holds a `fading out player piid:` line of a run piid
 - THEN Hardening reads Fail
 
-#### Scenario: A faded-out run fails
-- WHEN the device record says SDK 35 or 36 and the dump after the run lists the run's uid in `faded out players piids:`
-- THEN Hardening reads Fail
+#### Scenario: The lists are not read at SDK 37
+- WHEN the device record says SDK 37 and a dump lists a run piid in `muted player piids due to call/ring:`
+- THEN Hardening reads what it read before this change
+
+### Requirement: Below SDK 37 nothing reads Pass without the Android 15 evidence
+The system SHALL never print "n/a" for Hardening. At SDK 35 it SHALL read Can't check yet in any of these cases:
+- a dump is missing, empty, or in neither Android 15 form;
+- the two dumps are in different Android 15 forms;
+- the required headings (`Events log: Hardening enforcement`, `players:`, `banned uids:`, `Events log: playback activity as reported through PlayerBase`, end marker `allowed capture policies:`) are not each there once, in that order;
+- the dump after the run lists no player of the run;
+- a dump has no readable phone time, or was taken before the window ended;
+- a `players:` line could not be read for its piid or u/pid;
+- a line of a list could not be read;
+- a dropped line of the run mentions a mute, a ban or a fade;
+- a hardening line names the run;
+- `--hand-mute-seen` is missing or `no`.
+
+At SDK 36, below SDK 35, and without a device record, Hardening SHALL read Can't check yet.
+
+#### Scenario: No trace that could show muting cannot pass
+- WHEN the device record says SDK 35 and any of the cases above holds, with no readable mute of the run
+- THEN Hardening reads Can't check yet, and the run is not a pass
+
+#### Scenario: Without the hand-mute evidence an unmuted run cannot pass
+- WHEN an unmuted run at SDK 35 is read without `--hand-mute-seen`, or with `--hand-mute-seen no`
+- THEN Hardening reads Can't check yet
+
+#### Scenario: Other SDKs below 37 cannot pass
+- WHEN the device record says SDK 36, 34, 29 or 24, or there is no device record, with or without dumps
+- THEN Hardening reads Can't check yet, and no row value contains "n/a"
 
 ### Requirement: Android 17 behaviour is unchanged
-At SDK 37 and above, the reader SHALL give the same row results as before this change, for every existing case and for the real qn-probe-37 dumps, whether a dump is read raw or after the filter.
+At SDK 37 and above the system SHALL keep every rule of contract rev 4 of `probe-audio-service`, except the stricter Window rule for an unreadable `events_dropped` below, and SHALL read raw dumps as it does today. The old cases SHALL stay unchanged, except two, which are rewritten because they assert the "n/a" rule:
+- `test_good_run_below_sdk_37_reads_na_without_dumpsys` becomes `test_good_run_at_sdk_36_cannot_pass_hardening`;
+- `test_sdk_28_survival_cannot_pass` is rewritten in place.
 
-#### Scenario: The real dumps read the same raw and filtered
-- WHEN each real qn-probe-37 pair of the cases (normal play, live mute, force-stop, after Stop) is read raw and after the filter
-- THEN Window, Hardening and the RUN line are the same for both and equal those the cases stated before this change
+#### Scenario: The old cases still pass
+- WHEN the case runner runs the moved test file
+- THEN every old case name except the renamed one is present, and every old case passes
 
-### Requirement: The system audio dump is filtered as it is read
-The reader's `dump` command SHALL run `dumpsys audio` on the phone, keep its output in memory, and write only a filtered file. It SHALL keep the probe's own lines and, for other players and log lines, only fixed words and numbers. It SHALL drop every line in a form it does not know, and report it as a count without its text. No other app's name SHALL reach the file or the terminal. The reader SHALL treat a dropped line under `players:`, or a dropped line of the run that mentions a mute, a ban or a fade, as Can't check yet.
+### Requirement: The Android 15 dump is filtered as it is read
+The system's `dump` command SHALL run `date` and `dumpsys audio` on the phone, keep their output in memory, decode it with replacement, and write only a filtered file. The rules of the filter:
+- Each kept line SHALL be matched in full and rebuilt from its matched parts. A line of another process SHALL keep only its piid and u/pid.
+- The run player's line SHALL keep its state and its mute words; an unknown word SHALL be written as `(unknown)`.
+- Each section SHALL be followed by one blank line.
+- Every other line of a read section SHALL be dropped and counted, without its text.
+- A dump in neither Android 15 form SHALL be written as its header and `form: unknown` only.
+- No other app's name, device name or address SHALL reach the file or the terminal.
 
 #### Scenario: No other app's name leaks
-- WHEN a dump holds `com.example.private.healthapp`, `ZaloChat`, `Jane's AirPods` or `00:11:22:33:44:55` on any line, under any section, in a known or an unknown form
-- THEN none of them is in the filtered file, in the `dump` summary, or in what `read` or `inspect` prints
+- WHEN a dump holds `com.example.private.healthapp`, `ZaloChat`, `Jane's AirPods` or `00:11:22:33:44:55` in a player line, a `new player` line, a `package:` field, a hardening line, the banned uids list (also as `10123(com.example.private.healthapp)`), any of the three lists or a line of another app in the activity log
+- THEN none of them is in the filtered file, the `dump` summary, a reason, or what `read` and `inspect` print
 
 #### Scenario: The filter keeps every mute trace
-- WHEN a raw dump pair gives Hardening Fail
-- THEN the same pair after the filter gives Hardening Fail
+- WHEN a dump pair built in the raw early or late form gives Hardening Fail when read raw
+- THEN the same pair taken through `dump` gives Hardening Fail
 
 #### Scenario: An unknown form is dropped and counted
-- WHEN a section of the dump holds a line in a form the filter does not know
-- THEN the line is not in the file, and a `dropped:` line counts it by section, whether it is of the run, and whether it mentions a mute
+- WHEN a read section holds a line in a form the filter does not know, or a line with a byte that is not UTF-8
+- THEN the line is not in the file, and a `dropped:` line counts it by section, whether it is of the run, and whether it mentions a mute, a ban or a fade
 
 #### Scenario: The raw dump is never saved
 - WHEN `dump` runs, or adb fails during it, or its `--out` already exists
-- THEN it writes no file other than its `--out`, writes none when it fails, and leaves an existing file unchanged
+- THEN no file but `--out` is written, none when it fails, and an existing file is left unchanged
 
-### Requirement: One USB phone by a serial never written
-Every phone step of `trial.md`, and the reader's `sample` and `dump`, SHALL reach the phone with `adb -s` and a serial read from `adb devices -l` at run time. They SHALL refuse to go on unless exactly one USB device is attached and authorised. The serial SHALL never be written to a file, a report or a printed line. `adb -d` SHALL appear nowhere in `trial.md` or the reader. The emulator commands SHALL stay as they are.
+### Requirement: The phone is reached by one transport id
+The system SHALL reach the phone, in every phone step of `trial.md` and in the reader's `pick`, `sample` and `dump`, only with `adb -t <transport id>`. `pick` SHALL take the id in the same run from the `adb devices -l` line of the one USB device. That line SHALL be authorised (`device`), SHALL have a `transport_id:`, and SHALL NOT be an `emulator-*` entry.
 
-#### Scenario: Not exactly one USB phone
-- WHEN `adb devices -l` lists no USB device, two, or one that is unauthorised or offline
-- THEN `usb-serial`, `sample` and `dump` exit 3 with a reason that holds no serial, make no other adb call, and write no file
+Right after taking the id, before the first install, uninstall or run command, `pick` SHALL check the phone's model and SDK against the values typed in at run time; neither `trial.md` nor the reader holds a model code.
+
+When a command fails because the connection is lost, the step SHALL stop and nothing SHALL look for another device. The only new id of a run SHALL be read by the written `pick` step after the planned replug, with the same checks. The serial SHALL never reach a file, a terminal or a reason. `adb -d` SHALL appear nowhere in `trial.md` or the reader. The emulator commands SHALL stay as they are.
+
+#### Scenario: Not exactly one authorised USB phone
+- WHEN `adb devices -l` lists no USB device, two, one that is unauthorised or offline, one without `transport_id:`, or only an `emulator-*` entry
+- THEN `pick` exits 3 with a reason that holds no serial, and makes no other adb call
+
+#### Scenario: The wrong phone
+- WHEN the picked phone's model or SDK differs from the typed values
+- THEN `pick` exits 3, prints no id, and the guide's next step does not run
+
+#### Scenario: A lost connection stops the step
+- WHEN an `adb -t` call of `sample` or `dump` fails
+- THEN it exits 3 with the step and the kind of error only, writes no file, and calls no `adb devices`
 
 #### Scenario: The serial is never printed or written
-- WHEN `sample`, `dump`, `inspect` and `read` run with one USB phone whose serial is planted in the listing
-- THEN the serial is in no file they write and in no line they print, and `usb-serial` refuses to print to a terminal
-
-#### Scenario: No adb -d is left
-- WHEN `trial.md` and the reader are searched
-- THEN `adb -d` is in neither, and every `adb` of the phone steps goes through `qn_adb`
+- WHEN a serial is planted in the `adb devices -l` listing, in the stub's error text and in the exception that a failing call raises
+- THEN it is in no file and no printed line of `pick`, `sample`, `dump`, `inspect` or `read`, and every adb call the reader makes for a device is `adb -t <id>` or `adb devices -l`
 
 ### Requirement: No agent changes a phone setting
-The phone steps of `trial.md` SHALL hold only commands that read settings. One table SHALL list every setting the trial needs, with its value, why it is needed, that the Owner sets it by hand, and how to put it back. Nobody SHALL set, change or clear the phone's screen lock.
+Every `qn_adb` command in section 3 of `trial.md`, in a code block or inline, SHALL start with an allowed form:
+- `install` or `uninstall`;
+- `logcat -d` or `logcat -g`;
+- `shell getprop`, `shell settings get`, `shell date`, `shell cat /proc/uptime`;
+- `shell dumpsys package`, `shell dumpsys activity services`, `shell dumpsys meminfo`, `shell dumpsys battery` with no further word, `shell dumpsys power`, `shell dumpsys deviceidle whitelist` with no further word;
+- `shell am start`, `shell am broadcast` of PLAY or STOP, `shell am get-standby-bucket`;
+- `shell cmd media_session volume --stream 3 --get`, `shell cmd appops get`;
+- `shell content query`, `shell content read`.
 
-#### Scenario: No setting-changing command in the phone steps
-- WHEN the code blocks of section 3 of `trial.md` are searched for `settings put`, `svc `, `cmd connectivity`, `set_dnd`, `--set`, `logcat -G`, `locksettings`, `cmd appops set`, `setprop`, `pm grant`, `pm revoke`, `cmd power`, `input keyevent`, `wm dismiss-keyguard` and `deviceidle whitelist +`
-- THEN none is found
+One table SHALL list every setting the trial needs, with its value, why it is needed, the Owner as the one who sets it by hand, and how to put it back. The screen lock SHALL NOT be a row: the guide SHALL say that nobody sets, changes or clears it.
+
+#### Scenario: A command outside the allowlist
+- WHEN a `qn_adb` command in section 3 of `trial.md` starts with anything else
+- THEN the case on `trial.md` fails
 
 #### Scenario: Every needed setting is in one table
-- WHEN `trial.md` section 3.1 is read
-- THEN one table lists each setting with its value, its reason, the Owner as the one who sets it by hand, and how to put it back, and names each dropped setting with why
+- WHEN section 3.1 of `trial.md` is read
+- THEN one table lists each setting, its value, its reason, the Owner by hand and how to put it back. Wi-Fi off and Auto Blocker are rows; Do Not Disturb and the screen lock are not.
 
-### Requirement: The guide states when the trial may run and what Can't check yet means
-`trial.md` SHALL state that the 60-minute trial must not run below Android 17 before this change is merged; that a Hardening row at Can't check yet means the trial is not a pass; that no Android 15 or Samsung dump has been read yet; and that One UI may print other forms or silence a player without a trace. It SHALL tell the runner to read and record the media volume and compare it with the level agreed with the Owner, and the Owner sets it by hand.
+### Requirement: The Owner listens during the hour
+The system SHALL take two typed answers, `--heard-min20` and `--heard-min40` (`yes` or `no`), for listening at about minutes 20 and 40 of the window, without touching the phone. A `no` SHALL make Heard Fail at every SDK. A missing answer SHALL make Heard Can't check yet below SDK 37 and SHALL change nothing at SDK 37 and above. Any other value SHALL be a usage error, exit 3.
+
+#### Scenario: A no during the hour fails
+- WHEN either answer is `no`, at SDK 35 or at SDK 37
+- THEN Heard reads Fail
+
+#### Scenario: A missing answer below 17
+- WHEN the device record says SDK 35 and either answer is missing
+- THEN Heard reads Can't check yet
+
+#### Scenario: A missing answer at 17
+- WHEN the device record says SDK 37 and both answers are missing
+- THEN Heard reads as it did before this change
+
+### Requirement: The guide states when the trial may run and what it shows
+`trial.md` SHALL state all of these:
+- Below Android 17, only a reader that has the `dump` command and never prints "n/a" may be used. A Hardening row that reads "n/a" marks the old reader, and that hour is void.
+- A Hardening row at Can't check yet means the trial is not a pass.
+- No dump of an Android 15 phone or a Samsung device has been read. One UI may print other forms or silence a player without a trace.
+- The hand mute proves the reporting path for a volume mute only. It does not prove that Samsung has no silent path of its own.
+- The runner reads and records the media volume, and compares it with the level agreed with the Owner, who sets it by hand.
+- The Owner checks that no alarm or timer is due in the next 80 minutes.
 
 #### Scenario: A Can't check yet Hardening row is not a pass
 - WHEN every row reads Pass except Hardening, which reads Can't check yet
 - THEN the reader prints `RUN: Can't check yet` and exits 2, and `trial.md` says the trial is then not a pass
 
 #### Scenario: The volume differs from the agreed level
-- WHEN the runner reads the media volume in 3.2 or after sample A and it differs from the agreed level
+- WHEN the runner reads the media volume and it differs from the agreed level
 - THEN `trial.md` says the step stops until the Owner sets the level by hand and a new read matches
 
 ### Requirement: A short first phone run
-`trial.md` SHALL have a first phone run section, of about 5 minutes of sound, that states what it proves, its exact duration, its volume and what the Owner does. It SHALL collect, through `inspect`, a trace report of fixed words and counts only: the dump form, the headings found or missing, the run's players and their mute state words, the run's mute events by source word, whether the run is in the banned, call/ring or faded-out lists, the run's hardening lines by kind, and the dropped counts. It SHALL judge nothing and SHALL use no app-op change.
+`trial.md` SHALL replace the tool check of 3.1b with a first phone run of about 5 minutes of sound. It SHALL state what the run proves, its exact duration, its volume and what the Owner does, including a hand mute: the volume keys down to 0 for about 10 s and back. `inspect` SHALL print a trace report, run once on the dump after the locked span and once on the dump after the hand mute. Each report line SHALL start with `trace:`, and SHALL hold fixed words and numbers only:
+- the dump form;
+- the headings found or missing;
+- the run's players and their mute words;
+- the run's mute events by source word;
+- whether the run is in the banned, call/ring, faded-out or awaiting lists;
+- the run's hardening lines;
+- the dropped counts;
+- whether a mute of the run is seen.
 
-#### Scenario: The trace report judges nothing and quotes nothing
-- WHEN `inspect` runs on the files of the first phone run
-- THEN it prints no result row and no RUN line, no text of a dump and no serial, and reports each item of the trace report
+The `trace:` lines are the ones that may be sent to the dev.
+
+#### Scenario: The trace report quotes nothing and judges nothing
+- WHEN `inspect` runs on the files of the first phone run, with and without the hand-mute dump
+- THEN it prints no result row and no RUN line; its `trace:` lines hold no dump text, no model, no run id and no serial, and report each item, including the run's `streamVolume` event after the hand mute
 
 ### Requirement: The reviewer's leftovers are held by cases
-The reader SHALL read Can't check yet for Hardening with no `track` record before W0, with a second `banned uids:` heading, and with the required headings in the wrong order. It SHALL leave Window at Can't check yet when `events_dropped` in a sample is missing, `null`, a bool or not a whole number. `trial.md` SHALL say that a fade ending in silence and logged as `volumeShaper` is a mute.
+The system SHALL read Can't check yet for Hardening with no `track` record before W0, with a second `banned uids:` heading, and with the order-checked headings swapped. It SHALL leave Window at Can't check yet when `events_dropped` in a sample is missing, `null`, a bool, text or not a whole number. `trial.md` SHALL say that a fade ending in silence, logged as `volumeShaper`, is a mute.
 
 #### Scenario: An unreadable dropped-record count
 - WHEN sample A or sample B has `events_dropped` missing, `null`, `true`, `"5"` or `1.5`
 - THEN Window reads Can't check yet
 
 #### Scenario: The three Hardening leftovers
-- WHEN the export has no `track` record before W0, or a dump has a second `banned uids:` heading, or its two order-checked headings are swapped
+- WHEN the export has no `track` record before W0, or a dump has a second `banned uids:` heading, or its order-checked headings are swapped
 - THEN Hardening reads Can't check yet
 
 ### Requirement: The trial files have a lasting place and an honest runner
-The trial guide, the reader and its cases SHALL live together outside `.dev/changes/`, so that archiving a change does not move them (`probe/trial/` by the design; proposal, Q1). The case runner SHALL fail when any case is skipped. Given case names, it SHALL run only those, fail on a name that does not exist, and print `TRIAL READER CASE OK <name>` for each and `TRIAL READER NAMED CASES OK <k>` when all k pass. The 162 existing cases SHALL still pass.
+The trial guide, the reader and its cases SHALL live in `probe/trial/`. The case runner SHALL fail when any case is skipped, is an expected failure or an unexpected success. Given case names, it SHALL run only those, fail on a name that does not exist, and print `TRIAL READER CASE OK <name>` for each and `TRIAL READER NAMED CASES OK <k>` when all k pass.
 
 #### Scenario: A skipped case fails the runner
-- WHEN a case is marked skipped
+- WHEN a case is skipped or marked as an expected failure
 - THEN the runner exits 1 and prints no `TRIAL READER CASES OK` line
 
 #### Scenario: A named case that does not exist

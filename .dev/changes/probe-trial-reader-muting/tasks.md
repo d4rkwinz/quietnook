@@ -1,36 +1,37 @@
 # Tasks: probe-trial-reader-muting
 
-## Progress: [0/10]
+## Progress: [0/11]
 
 ## 1. Move and runner
 
-- [ ] 1.1 `git mv` `trial.md`, `trial_read.py` and `trial_read_test.py` from `.dev/changes/probe-audio-service/` to `probe/trial/` (Q1); set `READER=probe/trial/trial_read.py` and the cases path in `trial.md`; point the links of `.dev/changes/probe-audio-service/{proposal,blueprint,tasks,design}.md` and `specs/probe-audio/spec.md` to `../../../probe/trial/`; add `probe/trial/` and `python3 -I probe/trial/trial_read_test.py` (probe-only) to `.dev/project.md` · Test: `node .github/scripts/check-links.cjs` and `python3 -I probe/trial/trial_read_test.py` (162 cases)
-- [ ] 1.2 Runner in `probe/trial/trial_read_test.py`: exit 1 with no OK line when a case is skipped; with case names as arguments run only those, fail on an unknown name, print `TRIAL READER CASE OK <name>` per case and `TRIAL READER NAMED CASES OK <k>` · Test: `probe/trial/trial_read_test.py` (`test_runner_refuses_a_skipped_case`, `test_runner_refuses_an_unknown_name`)
+- [ ] 1.1 `git mv` `trial.md`, `trial_read.py` and `trial_read_test.py` from `.dev/changes/probe-audio-service/` to `probe/trial/` (Q1). Set `READER=probe/trial/trial_read.py` and the cases path in `trial.md`, and fix its link to `criteria.json` (old line 102). Point the links of `.dev/changes/probe-audio-service/{proposal,blueprint,tasks,design}.md` and `specs/probe-audio/spec.md` to `../../../probe/trial/`; leave its `criteria.json` and the command path at old `trial.md:91` to the archive PR (Q8). Add `probe/trial/` and `python3 -I probe/trial/trial_read_test.py` (probe-only) to `.dev/project.md` · Test: `node .github/scripts/check-links.cjs` and `python3 -I probe/trial/trial_read_test.py` (162 cases)
+- [ ] 1.2 Runner in `probe/trial/trial_read_test.py`: exit 1 with no OK line on a skipped case, an expected failure or an unexpected success; with case names as arguments run only those, fail on an unknown name, print `TRIAL READER CASE OK <name>` per case and `TRIAL READER NAMED CASES OK <k>` · Test: `probe/trial/trial_read_test.py` (criterion `runner`)
 
-## 2. Hardening below Android 17
+## 2. Hardening at SDK 35
 
-- [ ] 2.1 `probe/trial/trial_read.py`: form B in `Dump` (the headings of 15 and 16, their order, `Events log: playback activity as reported through PlayerBase`, the `phone time` line), the full hardening log at 20 lines on SDK 35 and 50 on 36 and above, no "n/a", Can't check yet below SDK 35 and without a device record; synthetic form B fixtures built from the AOSP forms and marked as such · Test: `probe/trial/trial_read_test.py`
-- [ ] 2.2 `probe/trial/trial_read.py`: the 15 line `Focus request DENIED for uid:` of the run as a mute; the run piid in `muted player piids due to call/ring:` and the run uid in `faded out players piids:` as mutes at SDK 35 and 36 (at 37 and above per Q6) · Test: `probe/trial/trial_read_test.py`
+- [ ] 2.1 `probe/trial/trial_read.py`: read format 1 (blueprint) in a new class beside `Dump`; the SDK 35 Fail and Can't check yet rules, the early form first; Can't check yet at SDK 36, below 35 and without a device record, never "n/a". Rename `test_good_run_below_sdk_37_reads_na_without_dumpsys` to `test_good_run_at_sdk_36_cannot_pass_hardening`, and rewrite `test_sdk_28_survival_cannot_pass` in place to expect Hardening Can't check yet. Early fixtures reduced from the qn-probe-35 dumps, with other apps' names removed; late fixtures synthetic from `android-15.0.0_r36`, marked as such · Test: criteria `sdk35-muted-run-fails`, `sdk35-cannot-pass`, `sdk35-unmuted-run-passes`, `sdk37-unchanged`
+- [ ] 2.2 `probe/trial/trial_read.py`: `--hand-mute-seen yes|no` (Pass at SDK 35 needs `yes`; not read at 37); `--heard-min20` and `--heard-min40` in Heard; the old line 11 rule of the guide on typed inputs · Test: criteria `heard-during`, `sdk35-cannot-pass`
 
-## 3. Filter and serial
+## 3. Filter and transport
 
-- [ ] 3.1 `probe/trial/trial_read.py`: `filter_dump` and the filtered format 1 (blueprint), read by `Dump` with the same rules; a dropped `players:` line, or a dropped run line about a mute, reads Can't check yet; every existing Hardening case and real-dump case also run filtered with the same rows · Test: `probe/trial/trial_read_test.py`
-- [ ] 3.2 `probe/trial/trial_read.py`: one serial rule (`adb devices -l`, exactly one `usb:` line, state `device`), the `usb-serial` subcommand that refuses a terminal, `dump` (date and `dumpsys audio` into memory, filtered file only, mode `x`), `sample` without `-d`; every adb call behind one function the cases replace with a stub · Test: `probe/trial/trial_read_test.py`
+- [ ] 3.1 `probe/trial/trial_read.py`: `filter_dump(text, phone_time, pid)` for the Android 15 forms, every kept line rebuilt from its matched parts, one blank line per section, the `dropped:` counts, `form: unknown`; `dump --transport --out [--pid]` with mode `x` and nothing written on failure · Test: criteria `filter-leaks-no-other-app`, `filter-keeps-mutes-and-fails-closed`
+- [ ] 3.2 `probe/trial/trial_read.py`: `adb_run` as the one adb entry, decoding with replacement; `pick --model --sdk`; `sample --transport`; reasons with the step and the kind of error only · Test: criterion `phone-by-transport-id`
 
 ## 4. Leftovers and trace report
 
-- [ ] 4.1 `probe/trial/trial_read.py`: `events_dropped` that is not a whole number counts as a drop; cases for no `track` before W0, a second `banned uids:` heading, swapped headings (form A and B) and the unreadable `events_dropped` in A and in B · Test: `probe/trial/trial_read_test.py`
-- [ ] 4.2 `probe/trial/trial_read.py`: the trace report in `inspect` and `--dumpsys-audio-mute`, fixed words and counts only · Test: `probe/trial/trial_read_test.py`
+- [ ] 4.1 `probe/trial/trial_read.py`: `events_dropped` that is not a whole number leaves Window at Can't check yet; cases for no `track` before W0, a second `banned uids:` heading, and swapped headings in both forms · Test: criterion `reviewer-leftovers`
+- [ ] 4.2 `probe/trial/trial_read.py`: the trace report in `inspect`, `trace:` lines only, no maker, model or run id · Test: criterion `first-phone-run-report`
 
 ## 5. The guide
 
-- [ ] 5.1 `probe/trial/trial.md` sections 3 and 4: `qn_adb` everywhere in place of `adb -d`, the settings table with the dropped settings and why, only read commands, the statements (no 60-minute trial below 17 before this merge, Can't check yet is not a pass, Android 15 and Samsung unknown), the volume read and compare, `dump` in 3.3 and 3.9, both dump arguments at every SDK, *Below SDK 37* in "What Hardening reads" with its AOSP citations, the reviewer's sentence on fades, dated revision notes · Test: `probe/trial/trial_read_test.py` (the `trial.md` checks)
-- [ ] 5.2 `probe/trial/trial.md`: the first phone run section (3.1b, Q7) as the blueprint states it, and section 5's row `qn_adb` → `adb -e`; the emulator commands unchanged · Test: `probe/trial/trial_read_test.py` (`test_first_phone_run_section_is_complete`, the `trial.md` checks)
+- [ ] 5.1 `probe/trial/trial.md` section 3: `pick` and `qn_adb` by transport id; only allowed commands; the settings table with Wi-Fi and Auto Blocker rows, the screen lock sentence, the dropped settings with why, `zen_mode` read only, the alarm check, the Owner's consent; the volume read and compare; spot listening at minutes 20 and 40; `dump` in 3.3 and 3.9 · Test: criteria `guide-phone-steps`, `guide-statements`
+- [ ] 5.2 `probe/trial/trial.md` section 3.1b: the first phone run in place of the tool check (Q7), with the hand mute, `pick` again after the replug, and `inspect` run twice · Test: criterion `first-phone-run-report`
+- [ ] 5.3 `probe/trial/trial.md` sections 4 and 5: the statements; *At SDK 35* in "What Hardening reads", with AOSP file and tag per trace; the fades sentence; the `read` line with all arguments; the `qn_adb` → `adb -e` row; dated revision notes; emulator commands unchanged · Test: criteria `guide-statements`, `reviewer-leftovers`, `trial-guide-judged`
 
 ---
 
 ## Notes
 
-- Q1 to Q8 of `proposal.md` are open. Q2 to Q7 change only rows of the settings table, a step of the first phone run, or which SDKs Q6 covers; they do not change the order of the tasks.
+- The lead decided Q1 to Q8 on 2026-12-31. The Owner still confirms Q2 to Q5 and the final settings table before the phone run.
 - No task runs adb, Gradle or an emulator. The first phone run is the Owner's, after the merge.
 - The draft criteria are in `criteria.json` of this folder; the contract is proposed only after the proposal is approved.
